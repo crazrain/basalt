@@ -134,8 +134,8 @@ No source, build, workflow, model, or runtime files were modified. No configure,
   - `src/core/peer_experts.cpp:170-190`
   - `src/core/peer_experts.cpp:141-160`
 - **Blob SHAs:** `b8511d07013bff78b2d5b0788576713a0e20a16a`; `d17aff75a74ee969485dc31e7f90d3c51081626e`
-- **Observed:** The public contract describes `--peer-device N` as a peer device configured at startup. `PeerExperts::prepare` checks that the requested device index is at least 1 and less than the visible CUDA device count, then allocates peer-side resources under that device context. `PeerExperts::open` uses that peer context to size and fill expert slots.
-- **SM89 implication:** The runtime component assumes device 0 is primary and the peer is a distinct secondary device. This explains the architecture role of the `PEER_ADA` lane: it enables selected kernels to execute on an Ada peer alongside a Blackwell primary, not on an Ada-only primary system. This component alone does not prove all server/CLI policy gates; the full option-to-runtime call chain remains open.
+- **Observed:** `include/basalt/core/peer_experts.hpp:35-37` contains a `--peer-device N` comment, but that comment is stale relative to the current public CLI. The active user-facing selectors are `--gpu`, `--gpu-mode peer`, and optional `--gpu-share`; model startup derives internal peer ordinals from the selected card list. `PeerExperts::prepare` validates that its internal CUDA ordinal is at least 1 and below the process-visible device count, then allocates peer-side resources under that device context.
+- **SM89 implication:** The runtime component assumes device 0 is primary and the peer is a distinct secondary device. The current selector/runtime path confirms that `PEER_ADA` adds a peer-only capability; it does not make an Ada card eligible as the primary device. The `--peer-device` text is a stale source comment, not the current public option.
 
 ### P0-02-A12 — CUDA architecture assignments in model modules are not exhaustive
 
@@ -147,15 +147,54 @@ No source, build, workflow, model, or runtime files were modified. No configure,
 ### Runtime boundary conclusion
 
 The evidence supports two separate roles:
-- device 0 is the primary inference device under the existing architecture policy;
-- `--peer-device N` configures a secondary device, and the peer-expert runtime explicitly rejects device indices below 1.
+- device 0 is the primary inference device after the selected list is narrowed into `CUDA_VISIBLE_DEVICES`;
+- `--gpu` plus `--gpu-mode peer` selects secondary cards; `--gpu-share` optionally controls their relative share;
+- model startup maps those selected cards to internal peer ordinals, and the peer runtime rejects ordinal 0 as a peer.
 
 The Ada support currently documented by the build therefore cannot be interpreted as native single-GPU SM89 inference support.
 
 ### Remaining work
 
-- Trace the CLI/server `--peer-device` option from parsing through `PeerExperts` initialization and scheduling.
-- Inspect every CMake source exception and all model-specific architecture assignments for completeness.
-- Trace compile-time and runtime architecture capability checks used by the primary backend.
+- Complete the exhaustive mapping between every `PEER_ADA` source exception, the model `peer_ada` declarations, and the model's runtime kernel paths.
+- Complete the target-by-target primary CUDA architecture inventory; A12 remains PARTIAL.
+
+No source, build, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
+
+### P0-02-A13 — Current CLI/server selection to peer-kernel execution path
+
+- **Status:** CONFIRMED for the selection and Qwen4Exp peer path; model-wide source-exception matching remains open.
+- **Baseline:** `03e897d4d5534075733607eddce2e04832d4c213`
+- **Paths / blob SHAs:**
+  - `src/program/cli/arguments.cpp` — `0179b25045fd0be077bc54f87ba3d695e1491726`
+  - `include/basalt/program/options.hpp` — `6bfbac7e2774cfa6b0e9dc6a2903df127bba5174`
+  - `src/program/generate/configure.cpp` — `6562c01a9d7d4ab9b8b11bda41c113e68f6dfef8`
+  - `src/program/cli/gpu.cpp` — `43793c3ecbf78805ad275cf8d4973c4405fefb22`
+  - `src/program/gpu_select.cpp` — `b25fd4513a3101a76f5071454691ebf44fef3534`
+  - `serve/config.py` — `9acca0456913ce972bbf4e78e7f7d3cdf0c1504d`; `serve/server.py` — `ae7e37b405d7204cfab9fc378ef4d219e2288b5d`
+  - Qwen4Exp: `src/models/qwen4exp/adapter.cpp` — `a98ce864d74e01db2d9fb8ec1e029b5bb85216c8`; `load/qfn_run.cpp` — `1e7e2885f649762e082d9293fbf8c828aad3fb45`; `load/resident_plan.cpp` — `b58b268ac6e0c934af74b353c72ead7b10e92520`; `load/token_path.cpp` — `a6944af2c328c2e3f9c9c32b9e86d9e6d86f835`; `load/peers.cpp` — `72eb598e75db6ce863e5459adc15788afa568a46`
+  - Runtime: `src/models/qwen4exp/decode/expert_dispatch.cpp` — `9155d08afdf1e567f0c488cdf7675025c48184d0`; `src/models/qwen4exp/prefill/peer.cpp` — `fc9a3cee23d982b2e47ec009bf76a5cf332dda5c`; `src/core/expert_tier.cpp` — `63a670fc107814fc7e97158a9f7778df9f07665f`
+- **Observed — public option and selector:**
+  1. `src/program/cli/arguments.cpp:111-114` parses `--gpu`, `--gpu-mode`, `--gpu-share`, and `--gpu-plan`; `--peer-reserve-mib` is a separate resource setting. `CommonOptions` stores the three GPU selectors.
+  2. `src/program/generate/configure.cpp:20-30` runs `cli::select_gpus` before model loading. `src/program/cli/gpu.cpp:18-78` parses the list/mode, discovers visible cards, applies the shared checks, narrows the CUDA view, and constructs `GpuCards`.
+  3. The narrowed `GpuCards::Card.device` is a process-local CUDA ordinal: the first selected card is ordinal 0, later cards are 1+. This is not necessarily the physical `nvidia-smi` index.
+  4. `src/program/cli/gpu.cpp:104-109` enables peer access for ordered card pairs after the CUDA view is narrowed.
+- **Observed — SM89 policy gate:**
+  - `src/program/gpu_select.cpp:174-186`: `gpu_main_supported` requires this build's primary compute capability; only `gpu_peer_supported` adds SM89 when `BASALT_PEER_ADA` is defined.
+  - `src/program/gpu_select.cpp:226-274` applies the main-card gate before validating subsequent cards; SM89 is accepted as a later card only in `peer` mode.
+  - `src/program/gpu_select.cpp:280-305` additionally checks the model's `GpuModes::peer_ada` declaration. A globally accepted SM89 peer is still refused for a model that does not declare SM89 peer kernels.
+  - **Consequence:** `PEER_ADA` does not relax the primary-card gate. `--gpu 1,0` with an SM89 first card is rejected even when the second card is a supported Blackwell GPU.
+- **Observed — server path:**
+  - `serve/config.py:657-661` exposes `--gpu`, `--gpu-mode`, and `--gpu-share` as server settings; server config accepts the corresponding model-entry keys.
+  - `serve/server.py:217-224, 243-275` obtains the engine's GPU plan, records the chosen device sequence, and forwards a narrowed `--gpu` plus mode/share to the engine. The server does not implement a separate `--peer-device` selector.
+- **Observed — Qwen4Exp peer runtime:**
+  1. `src/models/qwen4exp/adapter.cpp:50` declares a peer mode and `peer_ada=true`.
+  2. `load/qfn_run.cpp:154-156` derives `peer_devices` from `o.gpus.peers()` and sets `peer_device` to the first internal peer ordinal. It also turns off prompt *layer-stage* splitting on an older-architecture peer, because those layer kernels are primary-architecture-only; that does not disable the separate expert-peer path.
+  3. `load/token_path.cpp:24-33, 310-312` creates the `PeerExperts` objects and the model's `TierPeers` driver. `load/resident_plan.cpp:108-145` prepares the peer deal and calls `TierPeers::peer_open(o.gpus)`.
+  4. `load/peers.cpp:18-20, 28-49` opens each peer with `PeerExperts::prepare`, describes an expert deal, and fills the selected peer slots.
+  5. Decode uses the peer tier through `decode/expert_dispatch.cpp:261-275, 360-370` (`launch` then `finish`). Prompt expert-row sharing has a separate `Prefill::set_peer` path in `prefill/peer.cpp:81-113`.
+- **Observed — shared block-peer runtime:** `src/core/expert_tier.cpp:127-134` invokes `peer_open(s_.gpus, err)` as part of `ExpertTier::open`; its `peer_card` implementation opens the peer's `PeerExperts` storage with `open_plain`. This is the common peer driver used by block-deal models, including GLM-5.3-Flash.
+- **Model declarations cross-check:** inspected adapters declare `peer_ada=true` for DeepSeek-V4.1, Hy4-flash, Qwen4Exp/Flash-Next, and GLM-5.3-Flash. ERNIE-5.5, Inkling 2 Mini, and Qwen3.8-27B do not set this fourth field. This agrees with `docs/configuration/gpus.md:185-186`, but `docs/architecture/multi-gpu.md:180` names only Flash-Next and GLM-5.3-Flash; treat the latter line as incomplete until reconciled.
+- **SM89 implication:** the full path is a *second-device peer lane*: public selection -> primary/peer architecture gates -> narrowed local ordinals -> model-specific peer hooks -> peer expert storage and execution. The SM89 card never replaces device 0 as the inference primary.
+- **Unresolved:** match every root-level `PEER_ADA` per-source codegen exception to the exact runtime kernels and all `peer_ada=true` model declarations. This is the next focused source-inventory task.
 
 No source, build, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
