@@ -15,7 +15,7 @@ This directory contains the planning and source-analysis documents for adding na
 | Document | Purpose |
 |---|---|
 | [SM89 Native Port Plan](SM89_NATIVE_PORT_PLAN.md) | Goals, architecture boundaries, phases, acceptance criteria |
-| [Phase 0 Analysis Breakdown](PHASE_0_ANALYSIS_BREAKDOWN.md) | Atomic investigation tasks, evidence requirements, status |
+| [Phase 0 Analysis Breakdown](PHASE_0_ANALYSIS_BREAKDOWN.md) | Atomic investigation tasks, evidence requirements, status |\n| [P0-01 Repository Baseline](phase0/P0-01_REPOSITORY_BASELINE.md) | Canonical source snapshot, source/test layout, project constraints |\n| [P0-01 Build/Test/Bench Inventory](phase0/P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md) | Build, CTest, CI, benchmark and probe entrypoints |\n| [P0-01 Tracked/Generated Inventory](phase0/P0-01_TRACKED_GENERATED_THIRD_PARTY_INVENTORY.md) | Git-tracked files, generated outputs, fixtures and third-party code |
 
 ## Phase 0 evidence convention
 
@@ -30,5 +30,5 @@ Do not convert assumptions into confirmed facts. Record unavailable evidence as 
 
 ## Status
 
-- Phase 0: `IN_PROGRESS` — breakdown defined; detailed source evidence remains to be collected.
+- Phase 0: `IN_PROGRESS` — P0-01 complete; P0-02 through P0-11 remain open.
 - Implementation: `NOT_AUTHORIZED`.
