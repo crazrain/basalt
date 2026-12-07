@@ -22,6 +22,7 @@ This directory contains the planning and source-analysis documents for adding na
 | [P0-03 Shared CUDA Kernel Map](phase0/P0-03_SHARED_CUDA_KERNEL_MAP.md) | Shared CUDA responsibilities, launch wrappers, target ownership and architecture markers |
 | [P0-03 Qwen4Exp Kernel Call Graph](phase0/P0-03_QWEN4EXP_KERNEL_CALL_GRAPH.md) | Qwen4Exp target/source mapping, decode/prefill call graph and device-header roles |
 | [P0-03 Other Model Kernel Call Graphs](phase0/P0-03_OTHER_MODEL_KERNEL_CALL_GRAPHS.md) | DeepSeek, ERNIE, GLM, Hy4, Inkling and Gemma target/caller maps; model-declared SM89 peer support |
+| [P0-03 Device Header and Support Target Map](phase0/P0-03_DEVICE_HEADER_AND_SUPPORT_TARGET_MAP.md) | All 46 device headers, core/vision CUDA libraries, test-only and tool translation units |
 
 ## Phase 0 evidence convention
 
