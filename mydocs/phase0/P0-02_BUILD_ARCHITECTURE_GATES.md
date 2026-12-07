@@ -171,7 +171,7 @@ No source, build, workflow, model, or runtime files were modified. No configure,
   - `src/program/cli/gpu.cpp` — `43793c3ecbf78805ad275cf8d4973c4405fefb22`
   - `src/program/gpu_select.cpp` — `b25fd4513a3101a76f5071454691ebf44fef3534`
   - `serve/config.py` — `9acca0456913ce972bbf4e78e7f7d3cdf0c1504d`; `serve/server.py` — `ae7e37b405d7204cfab9fc378ef4d219e2288b5d`
-  - Qwen4Exp: `src/models/qwen4exp/adapter.cpp` — `a98ce864d74e01db2d9fb8ec1e029b5bb85216c8`; `load/qfn_run.cpp` — `1e7e2885f649762e082d9293fbf8c828aad3fb45`; `load/resident_plan.cpp` — `b58b268ac6e0c934af74b353c72ead7b10e92520`; `load/token_path.cpp` — `a6944af2c328c2e3f9c9c32b9e86d9e6d86f835`; `load/peers.cpp` — `72eb598e75db6ce863e5459adc15788afa568a46`
+  - Qwen4Exp: `src/models/qwen4exp/adapter.cpp` — `a98ce864d74e01db2d9fb8ec1e029b5bb85216c8`; `load/qfn_run.cpp` — `1e7e2885f649762e082d9293fbf8c828aad3fb45`; `load/resident_plan.cpp` — `b58b268ac6e0c934af74b353c72ead7b10e92520`; `load/token_path.cpp` — `a6944af0c2c328722a695b25286e9d86aaedf835`; `load/peers.cpp` — `72eb598e75db6ce863e5459adc15788afa568a46`
   - Runtime: `src/models/qwen4exp/decode/expert_dispatch.cpp` — `9155d08afdf1e567f0c488cdf7675025c48184d0`; `src/models/qwen4exp/prefill/peer.cpp` — `fc9a3cee23d982b2e47ec009bf76a5cf332dda5c`; `src/core/expert_tier.cpp` — `63a670fc107814fc7e97158a9f7778df9f07665f`
 - **Observed — public option and selector:**
   1. `src/program/cli/arguments.cpp:111-114` parses `--gpu`, `--gpu-mode`, `--gpu-share`, and `--gpu-plan`; `--peer-reserve-mib` is a separate resource setting. `CommonOptions` stores the three GPU selectors.
