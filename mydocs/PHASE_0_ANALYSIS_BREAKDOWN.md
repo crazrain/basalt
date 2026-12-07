@@ -22,7 +22,7 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 |---|---|---|---|
 | P0-01 | Repository baseline and source topology | COMPLETE | `phase0/P0-01_REPOSITORY_BASELINE.md` + 2 companion inventories |
 | P0-02 | Build system and architecture gates | COMPLETE | `phase0/P0-02_BUILD_ARCHITECTURE_GATES.md` + target/CI/release matrix |
-| P0-03 | CUDA kernel and translation-unit catalogue | NOT_STARTED | `phase0/P0-03_CUDA_KERNEL_CATALOG.md` |
+| P0-03 | CUDA kernel and translation-unit catalogue | IN_PROGRESS | `phase0/P0-03_CUDA_TRANSLATION_UNIT_INVENTORY.md` + kernel/caller catalogue |
 | P0-04 | Blackwell-only instruction/API dependencies | PARTIAL | `phase0/P0-04_BLACKWELL_FEATURE_DEPENDENCIES.md` |
 | P0-05 | Quantization and weight-format contracts | NOT_STARTED | `phase0/P0-05_QUANTIZATION_FORMAT_MATRIX.md` |
 | P0-06 | Attention, sequence, and KV-cache map | NOT_STARTED | `phase0/P0-06_ATTENTION_KV_SEQUENCE_MAP.md` |
