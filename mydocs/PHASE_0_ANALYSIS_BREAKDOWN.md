@@ -18,9 +18,9 @@
 
 Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_REVIEW`.
 
-| ID | Investigation | Initial status | Output |
+| ID | Investigation | Current status | Output |
 |---|---|---|---|
-| P0-01 | Repository baseline and source topology | NOT_STARTED | `phase0/P0-01_REPOSITORY_BASELINE.md` |
+| P0-01 | Repository baseline and source topology | COMPLETE | `phase0/P0-01_REPOSITORY_BASELINE.md` + 2 companion inventories |
 | P0-02 | Build system and architecture gates | PARTIAL | `phase0/P0-02_BUILD_ARCHITECTURE_GATES.md` |
 | P0-03 | CUDA kernel and translation-unit catalogue | NOT_STARTED | `phase0/P0-03_CUDA_KERNEL_CATALOG.md` |
 | P0-04 | Blackwell-only instruction/API dependencies | PARTIAL | `phase0/P0-04_BLACKWELL_FEATURE_DEPENDENCIES.md` |
