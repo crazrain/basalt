@@ -117,8 +117,8 @@ Observed conditional examples in root CMake include:
 - `tokenizer_bench` (L1196-L1200).
 - `dense_window_bench` (around L1380-L1382).
 - `pk_moe_bench` (around L1670-L1674).
-- `q4_attn_bench` (around L1930-L1934).
-- `native_expert_bench` (around L2700-L2705).
+- `q4_attn_bench` (L1952-L1955).
+- `native_expert_bench` (L2658-L2660).
 
 These names are examples from inspected conditional blocks, not an exhaustive benchmark catalogue. Their exact current source/build dependencies belong to the later subsystem inventories.
 
