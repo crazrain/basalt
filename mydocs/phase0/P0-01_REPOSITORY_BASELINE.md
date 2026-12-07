@@ -107,13 +107,75 @@ These interpretations are path-based and provisional. Exact ownership and relati
 | File and extension counts | Recursive tree path/type/extension aggregation | `03e897d4...` | CONFIRMED |
 | Directory roles | Directory names only | `03e897d4...` | LIKELY |
 
-## 7. Remaining P0-01 work
+## 7. Repository guidance and project constraints
 
-This document completes only the baseline snapshot and top-level topology portion of P0-01. P0-01 remains `IN_PROGRESS`.
+The following project guidance files were read at the same canonical source commit, `03e897d4d5534075733607eddce2e04832d4c213`:
 
-Remaining bounded investigations:
-1. Read repository-specific guidance and project overview (`AGENTS.md`, `README.md`, relevant contributor guidance).
-2. Map nested source, CUDA, test, benchmark, and model/documentation directories.
-3. Identify build/test/benchmark entry points and distinguish checked-in, generated, and fixture files.
+| File | Blob SHA |
+|---|---|
+| `AGENTS.md` | `ff4184cf4cfba9d0ed075f6b1780db6229b7a25b` |
+| `README.md` | `c7be706a9c4150801e4b6ec084ce60720203d73d` |
+| `CONTRIBUTING.md` | `2e305dd9b6d5cd591063fa4afcc2a47b7333dd5e` |
 
-No inference about SM89 compatibility is made in this baseline report. No source, CMake, CI, model, or runtime file was changed.
+### 7.1 Project identity and code boundaries
+
+| Source locator | Confirmed information |
+|---|---|
+| `AGENTS.md`, opening project description | Basalt describes itself as a local inference engine built for NVIDIA Blackwell (`sm_120`) on Linux and Windows x64. |
+| `AGENTS.md`, opening project description | C++/CUDA engine code is in `src/` and `include/`; each model's code is under `src/models/<model>`; the Python server and API are in `serve/`. |
+| `README.md`, Requirements | Main x64 platform is Linux x86-64 or Windows x64 with Blackwell compute capability 12.0. GB10/DGX Spark uses compute capability 12.1 on Linux Arm64; N1X integrated graphics is documented for Windows on Arm. |
+| `README.md`, Requirements | The documented toolchain includes CUDA 13, CMake 3.24+, Ninja, GCC 13+ on Linux, Python 3.12+, and sufficient host RAM for experts outside VRAM. |
+| `README.md`, Quick start | Build uses CMake and Ninja; model selection is controlled by `BASALT_MODELS`; documented executable outputs include `basalt`, `basalt-bench`, `basalt-probe`, and `basalt-vision`. |
+| `README.md`, Quick start / server | Serving is launched through `bin/basalt serve --config ...`; the server exposes OpenAI- and Anthropic-compatible APIs. |
+
+### 7.2 Explicit hardware support boundary
+
+`CONTRIBUTING.md` → **Scope** defines a stricter target than generic CUDA support:
+
+- The declared primary compute target is CUDA on Blackwell `sm_120`.
+- Split and tensor multi-GPU modes require every participating card to be `sm_120`.
+- Older NVIDIA GPUs, including Ada, Ampere, and Hopper, are accepted only in roles that compute no model layers: peer cards holding experts or the `--vision` sidecar encoder.
+- Those roles are optional build features, off by default. `-DPEER_ADA=ON` is the documented example; the stated intent is to add their own cubins while leaving the Blackwell path unchanged.
+- The same section rejects compatibility layers or architecture branches for other roles.
+
+**SM89 port implication:** native SM89 primary-GPU inference is outside the repository's currently documented contribution scope. It requires an explicit scope/architecture-policy change for this fork or a deliberate upstream policy change. `PEER_ADA` is not evidence of primary-GPU support.
+
+### 7.3 Architecture and code organization rules
+
+From `CONTRIBUTING.md` → **Code structure** and `AGENTS.md` → **Rules**:
+
+- Shared engine code is model-agnostic; model-specific behavior belongs behind adapters, with model-owned code under `src/models/<model>`.
+- Shared logic should exist once and take model-specific values as parameters.
+- One serving loop handles all requests and models. `serve/` parses, routes, and streams; it must not become model-specific or repair model output.
+- Engine tokenization and per-request work belongs in C++; OS/compiler-specific calls belong in the platform layer.
+- CUDA translation units should remain small because nvcc compiles each `.cu` on one core. Variant-heavy kernels are split into separate translation units with getters; shared device code belongs in headers without kernels. A `.cu` file should not include another `.cu`.
+- Agent workflow rules require reading code, docs, and existing evidence before making claims; designing the end state before coding; checking for duplicate PRs; and never amending or force-pushing commits.
+- Remote publishing requires user approval.
+
+### 7.4 Performance, correctness, and change-evidence requirements
+
+From `CONTRIBUTING.md` → **Scope**, **What every change must include**, **Code style**, and **Commits and pull requests**:
+
+- There is one intended fast path, not a collection of user-selectable runtime kernel paths. A/B and diagnostic flags are off by default; environment-variable knobs are not allowed.
+- Decode performance has priority: a prefill improvement must also report decode performance.
+- Every new or changed kernel requires parity tests using random inputs and real model geometry, compared with the replaced Basalt kernel and a plain CPU reference. Maximum absolute and relative errors must be reported.
+- Every kernel change requires a microbenchmark with latency and achieved bandwidth or throughput, plus an end-to-end `basalt-bench` result reporting decode-window latency and passes per second.
+- Numerically changed paths require the documented quality suite against the model's BF16 reference, paired against the previous build, with KLD, top-1 agreement, PPL ratio, and error bars.
+- Performance comparisons require ABBA measurements in the same session, fixed expert placement, exact candidate/baseline revisions, command/configuration, GPU power limit, and raw or durable evidence.
+- New or changed `.cu` files must be timed alone with `nvcc --time`; the project states a clean Release build target under ten minutes on 32 threads.
+- Commits must be small and logical, and each commit must build. PRs must include parity, benchmark, quality, and reproducible evidence as applicable.
+- Documentation is expected to remain under 300 lines per file, short, stateless, and non-duplicative.
+
+### 7.5 Documentation-scope note
+
+`CONTRIBUTING.md` says not to add notes, scratch files, or generated reports to the upstream project repository. The `mydocs/` tree in this work branch exists because the repository owner explicitly requested a dedicated location for the SM89 port plan and investigation records. It is intentionally isolated from product source, build, runtime, and upstream documentation paths. Before any upstream-facing pull request, this repository-owner planning material must be reviewed separately against the upstream contribution policy; it must not be silently presented as ordinary product documentation.
+
+## 8. Remaining P0-01 work
+
+This work package remains `IN_PROGRESS`. The baseline, repository guidance, and high-level code-boundary portions are recorded. Remaining work:
+
+1. Map nested source, CUDA, test, benchmark, and model/documentation directories.
+2. Identify build, test, and benchmark entry points from their actual definitions.
+3. Distinguish checked-in source from generated files, fixtures, and vendored/generated data where the tree permits it.
+
+No inference about SM89 kernel compatibility is made by this report. No source, CMake, CI, model, or runtime file was changed.
