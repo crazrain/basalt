@@ -21,6 +21,7 @@ This directory contains the planning and source-analysis documents for adding na
 | [P0-03 CUDA Translation Unit Inventory](phase0/P0-03_CUDA_TRANSLATION_UNIT_INVENTORY.md) | Complete tracked .cu/.cuh path inventory and subsystem counts |
 | [P0-03 Shared CUDA Kernel Map](phase0/P0-03_SHARED_CUDA_KERNEL_MAP.md) | Shared CUDA responsibilities, launch wrappers, target ownership and architecture markers |
 | [P0-03 Qwen4Exp Kernel Call Graph](phase0/P0-03_QWEN4EXP_KERNEL_CALL_GRAPH.md) | Qwen4Exp target/source mapping, decode/prefill call graph and device-header roles |
+| [P0-03 Other Model Kernel Call Graphs](phase0/P0-03_OTHER_MODEL_KERNEL_CALL_GRAPHS.md) | DeepSeek, ERNIE, GLM, Hy4, Inkling and Gemma target/caller maps; model-declared SM89 peer support |
 
 ## Phase 0 evidence convention
 
