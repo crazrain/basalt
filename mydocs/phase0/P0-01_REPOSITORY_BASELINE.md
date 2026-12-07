@@ -1,6 +1,6 @@
 # P0-01 — Repository Baseline and Source Topology
 
-**Status:** IN_PROGRESS  
+**Status:** COMPLETE  
 **Work package:** P0-01  
 **Inspection date:** 2026-12-08 (Asia/Seoul)  
 **Repository:** `crazrain/basalt`  
@@ -236,17 +236,20 @@ A directory named `tests/cuda/` does not mean every test there is a CUDA transla
 - Tests and fixtures are not automatically evidence of runtime feature support; their targets and execution conditions belong to P0-10.
 - The directory roles in this section are CONFIRMED as path topology; the semantic role descriptions are LIKELY until the relevant source and build definitions are inspected.
 
-## 9. P0-01 progress and remaining work
+## 9. P0-01 completion
 
-P0-01 baseline work is recorded across this file and the focused [build/test/benchmark entrypoint inventory](P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md).
+P0-01 is `COMPLETE`. Its evidence is distributed across this baseline and two focused companion records:
+
+- [Build, test, and benchmark entrypoints](P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md).
+- [Tracked, generated, fixture, and third-party inventory](P0-01_TRACKED_GENERATED_THIRD_PARTY_INVENTORY.md).
 
 Completed investigation units:
 1. Canonical repository baseline and complete recursive tree snapshot.
 2. Repository guidance, project boundaries, contribution rules, and the SM89 primary-GPU scope gap.
 3. Nested source, CUDA, model, test, serving, tooling, and documentation directory map.
 4. Build, CTest, server/tool test, standard benchmark, probe, and optional microbenchmark entrypoints.
+5. Tracked versus generated files, test fixtures, third-party provenance, local model/checkpoint exclusions, and external toolchain/package boundaries.
 
-P0-01 remains `IN_PROGRESS`. One bounded investigation remains:
-- Distinguish checked-in implementation sources from generated build outputs, committed fixtures, third-party/vendor code, downloaded assets, and other data; verify the relevant CMake generation points and repository ignore rules.
+The baseline commit remains `03e897d4d5534075733607eddce2e04832d4c213`; generated outputs and downloaded model packs are not treated as checked-in source evidence. P0-02 onward remain separate work packages.
 
 No inference about SM89 kernel compatibility is made by this report. No source, CMake, CI, model, or runtime file was changed.
