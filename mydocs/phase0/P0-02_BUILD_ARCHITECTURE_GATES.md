@@ -111,3 +111,51 @@ This confirms that peer SM89 code is a narrow additive lane layered onto a Black
 - Trace `BASALT_CUDA_CC` compile-time guards and runtime device capability checks.
 
 No source, build, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
+
+## Atomic investigation 3 — model CMake and peer-device runtime boundary
+
+**Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`
+
+### P0-02-A10 — Model-specific CMake modules retain the primary A-variant policy
+
+- **Status:** CONFIRMED
+- **Paths / locators:**
+  - `src/models/deepseek41/kernels/kernels.cmake:3-9`
+  - `src/models/qwen4exp/qwen4exp.cmake:1-66`
+- **Blob SHAs:** `2e4bf9f18389cc0b3d48266b0c6bb0326106ad7d`; `0f9495223a70197a92f65229731f615421f7967e`
+- **Observed:** DeepSeek's `deepseek41_kernels` and Qwen4Exp's FP8 mix target explicitly use `CUDA_ARCHITECTURES=${BASALT_CUDA_ARCH_A}`. Qwen4Exp's main kernel target contains the peer decode translation units, but does not set a separate target-wide SM89 architecture; the per-source flags are supplied by the root-level `PEER_ADA` block.
+- **SM89 implication:** Model-local CMake does not introduce a separate SM89 primary build lane in these inspected modules. Model kernels still participate in the same primary architecture policy, with peer source exceptions layered on top.
+
+### P0-02-A11 — Peer runtime is a secondary CUDA device, not primary-device substitution
+
+- **Status:** CONFIRMED (for the PeerExperts component)
+- **Paths / locators:**
+  - `include/basalt/core/peer_experts.hpp:35-37`
+  - `src/core/peer_experts.cpp:170-190`
+  - `src/core/peer_experts.cpp:141-160`
+- **Blob SHAs:** `b8511d07013bff78b2d5b0788576713a0e20a16a`; `d17aff75a74ee969485dc31e7f90d3c51081626e`
+- **Observed:** The public contract describes `--peer-device N` as a peer device configured at startup. `PeerExperts::prepare` checks that the requested device index is at least 1 and less than the visible CUDA device count, then allocates peer-side resources under that device context. `PeerExperts::open` uses that peer context to size and fill expert slots.
+- **SM89 implication:** The runtime component assumes device 0 is primary and the peer is a distinct secondary device. This explains the architecture role of the `PEER_ADA` lane: it enables selected kernels to execute on an Ada peer alongside a Blackwell primary, not on an Ada-only primary system. This component alone does not prove all server/CLI policy gates; the full option-to-runtime call chain remains open.
+
+### P0-02-A12 — CUDA architecture assignments in model modules are not exhaustive
+
+- **Status:** PARTIAL
+- **Paths / locators:** `src/models/deepseek41/kernels/kernels.cmake:3-9`; `src/models/qwen4exp/qwen4exp.cmake:1-66`; root `CMakeLists.txt:1-2867`
+- **Observed:** The model CMake modules inspected here show explicit A-variant assignments, while several ordinary CUDA libraries inherit the root architecture. The root file contains the additional specialized assignments already enumerated in A07. This pass did not yet prove every target's effective architecture across every included CMake module and generator behavior.
+- **SM89 implication:** Treat the architecture map as a verified sample and not yet as a complete target matrix. A later exhaustive inventory is needed before designing a replacement policy.
+
+### Runtime boundary conclusion
+
+The evidence supports two separate roles:
+- device 0 is the primary inference device under the existing architecture policy;
+- `--peer-device N` configures a secondary device, and the peer-expert runtime explicitly rejects device indices below 1.
+
+The Ada support currently documented by the build therefore cannot be interpreted as native single-GPU SM89 inference support.
+
+### Remaining work
+
+- Trace the CLI/server `--peer-device` option from parsing through `PeerExperts` initialization and scheduling.
+- Inspect every CMake source exception and all model-specific architecture assignments for completeness.
+- Trace compile-time and runtime architecture capability checks used by the primary backend.
+
+No source, build, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
