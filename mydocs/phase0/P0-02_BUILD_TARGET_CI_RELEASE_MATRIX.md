@@ -43,7 +43,7 @@ A complete search of the root and nested CMake files found fourteen explicit `CU
 | `deepseek41_kernels` | `src/models/deepseek41/kernels/kernels.cmake:3-9`, SHA `2e4bf9f18389cc0b3d48266b0c6bb0326106ad7d` | DeepSeek kernel library |
 | `model_qwen4exp_hc_fp8_mix` | `src/models/qwen4exp/qwen4exp.cmake:64-67`, SHA `0f9495223a70197a92f65229731f615421f7967e` | FP8 hyper-connection mix |
 
-The first eleven root assignments and the two nested-module assignments are production libraries; three root assignments are parity/test executables. Every other CUDA target inherits the build's primary `CMAKE_CUDA_ARCHITECTURES`, unless a per-source compile option adds another code-generation target. No additional `CUDA_ARCHITECTURES` assignments were found in the repository's CMake files.
+The nine root assignments and the two nested-module assignments are production libraries; three root assignments are parity/test executables. Every other CUDA target inherits the build's primary `CMAKE_CUDA_ARCHITECTURES`, unless a per-source compile option adds another code-generation target. No additional `CUDA_ARCHITECTURES` assignments were found in the repository's CMake files.
 
 The DeepSeek attention and vision libraries, Qwen4Exp's main kernel/engine/prefill targets, and ERNIE's kernel target do not declare a separate target-wide architecture in their inspected CMake modules; they use the inherited primary architecture. Qwen4Exp's peer source exceptions remain per-source flags inside its normal kernel target.
 
@@ -93,7 +93,7 @@ The list membership is confirmed; the exact reason for each of the six entries a
 |---|---|---|
 | CI workflow | `.github/workflows/ci.yml`, SHA `3b5fce5517948a95469a5693e44fba04a3edb6d5` | CUDA 13.0.2; Ubuntu x64 + Windows x64 configure SM120; Ubuntu Arm64 configures SM121. No job sets `PEER_ADA=ON` or configures SM89. GPU-labelled tests are registered, but CI executes CPU-labelled tests only. |
 | Single-model CI | Same workflow, `build-single-model` | Ubuntu x64, SM120, one selected model at a time; no PEER_ADA or SM89 lane; CPU tests only. |
-| CI toolchain | `.github/actions/toolchain/action.yml`, SHA `<SECRET>` | Linux packages CUDA 13.0 toolchain components; Windows installs the requested CUDA 13.0.2 toolkit. This is build-tool provisioning, not an SM89 test environment. |
+| CI toolchain | `.github/actions/toolchain/action.yml`, SHA `24f4f7e77bea56fa6ff979c113b35dd6b3c38afd` | Linux packages CUDA 13.0 toolchain components; Windows installs the requested CUDA 13.0.2 toolkit. This is build-tool provisioning, not an SM89 test environment. |
 | Official release | `.github/workflows/release.yml`, SHA `f452cc97ae04ef1a7ef99d8a1522c8eab69fec5b` | CUDA 13.0.2; linux-x64 SM120, linux-arm64 SM121, windows-x64 SM120; `BUILD_TESTING=OFF`; no PEER_ADA option. |
 | Release packager | `tools/package_release.py`, SHA `e10369e041488480e41484baf693561208c07cfc` | Packages already-built binaries and runtime files. It checks version/tag and file presence, not embedded CUDA architectures; it does not add an SM89 build variant. |
 | Docker image | `Dockerfile`, SHA `141a043cb61a5ccc5338d5691a1bb886b83eec8b` | CUDA image tag defaults to 13.4.3. Build passes `BASALT_MODELS` only; it does not expose `PEER_ADA` or a CUDA architecture build argument. The shared CMake defaults therefore select 120 on x86-64 and 121 on Arm64. The Docker comments describe a Blackwell SM120 deployment. |
