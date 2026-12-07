@@ -59,7 +59,7 @@ Root `CMakeLists.txt:820-865`, SHA `5837ce220d5f27839101a75a4f93296730ae7a2c`:
 - A test-only block adds `tests/prefill/peer_share_parity.cu` at lines 2565-2569, when `BUILD_TESTING` is enabled.
 - Therefore, there are 38 distinct non-test source files and 39 distinct files across all conditional declarations.
 
-The option defaults OFF at root `CMakeLists.txt:33`. When enabled, the build defines `BASALT_PEER_ADA=1` and appends `--generate-code=arch=compute_89,code=sm_89` to the listed translation units. It does not set `CMAKE_CUDA_ARCHITECTURES=89` and does not change `BASALT_CUDA_CC`.
+The option defaults OFF at root `CMakeLists.txt:33`. When enabled, the build defines `BASALT_PEER_ADA=1` and appends `--generate-code=arch=compute_89,code=sm_89` to the listed translation units. It does not set `CMAKE_CUDA_ARCHITECTURES=89` and does not change `BASALT_CUDA_CC`. The option help text says “in addition to sm_120”, but the actual `if(PEER_ADA)` blocks are not conditioned on `BASALT_CUDA_CC`; the same peer additions are therefore applied in either accepted primary build (120 or 121). The help text is narrower than the implementation.
 
 ### 3.2 Actual peer-runtime paths versus broad-list entries
 
@@ -96,7 +96,7 @@ The list membership is confirmed; the exact reason for each of the six entries a
 | CI toolchain | `.github/actions/toolchain/action.yml`, SHA `24f4f7e77bea56fa6ff979c113b35dd6b3c38afd` | Linux packages CUDA 13.0 toolchain components; Windows installs the requested CUDA 13.0.2 toolkit. This is build-tool provisioning, not an SM89 test environment. |
 | Official release | `.github/workflows/release.yml`, SHA `f452cc97ae04ef1a7ef99d8a1522c8eab69fec5b` | CUDA 13.0.2; linux-x64 SM120, linux-arm64 SM121, windows-x64 SM120; `BUILD_TESTING=OFF`; no PEER_ADA option. |
 | Release packager | `tools/package_release.py`, SHA `e10369e041488480e41484baf693561208c07cfc` | Packages already-built binaries and runtime files. It checks version/tag and file presence, not embedded CUDA architectures; it does not add an SM89 build variant. |
-| Docker image | `Dockerfile`, SHA `141a043cb61a5ccc5338d5691a1bb886b83eec8b` | CUDA image tag defaults to 13.4.3. Build passes `BASALT_MODELS` only; it does not expose `PEER_ADA` or a CUDA architecture build argument. The shared CMake defaults therefore select 120 on x86-64 and 121 on Arm64. The Docker comments describe a Blackwell SM120 deployment. |
+| Docker image | `Dockerfile`, SHA `141a043cb61a5ccc5338d5691a1bb886b83eec8b` | CUDA image tag defaults to 13.4.3. Build passes `BASALT_MODELS` only; it does not expose `PEER_ADA` or a CUDA architecture build argument. The shared CMake defaults therefore select 120 on x86-64 and 121 on Arm64. The Docker comments describe a Blackwell SM120 deployment. The actual shared CMake default remains processor-dependent (120 on x86-64, 121 on Arm64), so the comment describes the documented x86 target rather than an explicit Dockerfile architecture argument. |
 
 The CI matrix's actual configure command is authoritative for its Arm64 SM121 leg; the workflow's top-level comment that broadly says “sm_120” is a shorthand and does not describe that leg accurately. CI's native changes detection treats documentation-only changes as non-native, and `paths-ignore` excludes Markdown/docs paths from the main CI trigger.
 
