@@ -22,7 +22,7 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 |---|---|---|---|
 | P0-01 | Repository baseline and source topology | COMPLETE | `phase0/P0-01_REPOSITORY_BASELINE.md` + 2 companion inventories |
 | P0-02 | Build system and architecture gates | COMPLETE | `phase0/P0-02_BUILD_ARCHITECTURE_GATES.md` + target/CI/release matrix |
-| P0-03 | CUDA kernel and translation-unit catalogue | IN_PROGRESS | `phase0/P0-03_CUDA_TRANSLATION_UNIT_INVENTORY.md` + kernel/caller catalogue |
+| P0-03 | CUDA kernel and translation-unit catalogue | COMPLETE | Inventory + shared, Qwen4Exp, other-model and device-header/support-target maps |
 | P0-04 | Blackwell-only instruction/API dependencies | PARTIAL | `phase0/P0-04_BLACKWELL_FEATURE_DEPENDENCIES.md` |
 | P0-05 | Quantization and weight-format contracts | NOT_STARTED | `phase0/P0-05_QUANTIZATION_FORMAT_MATRIX.md` |
 | P0-06 | Attention, sequence, and KV-cache map | NOT_STARTED | `phase0/P0-06_ATTENTION_KV_SEQUENCE_MAP.md` |
@@ -32,7 +32,7 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 | P0-10 | Test, accuracy, and performance baseline | NOT_STARTED | `phase0/P0-10_VALIDATION_BASELINE.md` |
 | P0-11 | Dependency graph, risk register, exit review | NOT_STARTED | `phase0/P0-11_PHASE0_SYNTHESIS_AND_EXIT_REVIEW.md` |
 
-P0-02 is now COMPLETE: its primary/peer gates, target architecture assignments, PEER_ADA source inventory, and CI/release/container propagation are recorded in its two reports. P0-04 remains PARTIAL and still requires exact feature-to-kernel mapping.
+P0-02 and P0-03 are COMPLETE. P0-03 inventories all tracked CUDA translation units and device headers, maps their build ownership and separates production, test and tool paths. P0-04 remains PARTIAL and owns exact hardware-feature/guard compatibility analysis.
 
 ## 3. Detailed work packages
 
