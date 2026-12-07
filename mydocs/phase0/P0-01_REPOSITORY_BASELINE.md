@@ -236,12 +236,17 @@ A directory named `tests/cuda/` does not mean every test there is a CUDA transla
 - Tests and fixtures are not automatically evidence of runtime feature support; their targets and execution conditions belong to P0-10.
 - The directory roles in this section are CONFIRMED as path topology; the semantic role descriptions are LIKELY until the relevant source and build definitions are inspected.
 
-## 9. Remaining P0-01 work
+## 9. P0-01 progress and remaining work
 
-This work package remains `IN_PROGRESS`. The baseline, repository guidance, and high-level code-boundary portions are recorded. Remaining work:
+P0-01 baseline work is recorded across this file and the focused [build/test/benchmark entrypoint inventory](P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md).
 
-1. Map nested source, CUDA, test, benchmark, and model/documentation directories.
-2. Identify build, test, and benchmark entry points from their actual definitions.
-3. Distinguish checked-in source from generated files, fixtures, and vendored/generated data where the tree permits it.
+Completed investigation units:
+1. Canonical repository baseline and complete recursive tree snapshot.
+2. Repository guidance, project boundaries, contribution rules, and the SM89 primary-GPU scope gap.
+3. Nested source, CUDA, model, test, serving, tooling, and documentation directory map.
+4. Build, CTest, server/tool test, standard benchmark, probe, and optional microbenchmark entrypoints.
+
+P0-01 remains `IN_PROGRESS`. One bounded investigation remains:
+- Distinguish checked-in implementation sources from generated build outputs, committed fixtures, third-party/vendor code, downloaded assets, and other data; verify the relevant CMake generation points and repository ignore rules.
 
 No inference about SM89 kernel compatibility is made by this report. No source, CMake, CI, model, or runtime file was changed.
