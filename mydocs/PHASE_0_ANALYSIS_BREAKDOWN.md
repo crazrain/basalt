@@ -21,7 +21,7 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 | ID | Investigation | Current status | Output |
 |---|---|---|---|
 | P0-01 | Repository baseline and source topology | COMPLETE | `phase0/P0-01_REPOSITORY_BASELINE.md` + 2 companion inventories |
-| P0-02 | Build system and architecture gates | PARTIAL | `phase0/P0-02_BUILD_ARCHITECTURE_GATES.md` |
+| P0-02 | Build system and architecture gates | COMPLETE | `phase0/P0-02_BUILD_ARCHITECTURE_GATES.md` + target/CI/release matrix |
 | P0-03 | CUDA kernel and translation-unit catalogue | NOT_STARTED | `phase0/P0-03_CUDA_KERNEL_CATALOG.md` |
 | P0-04 | Blackwell-only instruction/API dependencies | PARTIAL | `phase0/P0-04_BLACKWELL_FEATURE_DEPENDENCIES.md` |
 | P0-05 | Quantization and weight-format contracts | NOT_STARTED | `phase0/P0-05_QUANTIZATION_FORMAT_MATRIX.md` |
@@ -32,7 +32,7 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 | P0-10 | Test, accuracy, and performance baseline | NOT_STARTED | `phase0/P0-10_VALIDATION_BASELINE.md` |
 | P0-11 | Dependency graph, risk register, exit review | NOT_STARTED | `phase0/P0-11_PHASE0_SYNTHESIS_AND_EXIT_REVIEW.md` |
 
-The PARTIAL labels for P0-02 and P0-04 mean only that high-level constraints have been observed previously. They do not satisfy the evidence requirements below.
+P0-02 is now COMPLETE: its primary/peer gates, target architecture assignments, PEER_ADA source inventory, and CI/release/container propagation are recorded in its two reports. P0-04 remains PARTIAL and still requires exact feature-to-kernel mapping.
 
 ## 3. Detailed work packages
 
