@@ -18,6 +18,7 @@ This directory contains the planning and source-analysis documents for adding na
 | [Phase 0 Analysis Breakdown](PHASE_0_ANALYSIS_BREAKDOWN.md) | Atomic investigation tasks, evidence requirements, status |\n| [P0-01 Repository Baseline](phase0/P0-01_REPOSITORY_BASELINE.md) | Canonical source snapshot, source/test layout, project constraints |\n| [P0-01 Build/Test/Bench Inventory](phase0/P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md) | Build, CTest, CI, benchmark and probe entrypoints |\n| [P0-01 Tracked/Generated Inventory](phase0/P0-01_TRACKED_GENERATED_THIRD_PARTY_INVENTORY.md) | Git-tracked files, generated outputs, fixtures and third-party code |
 | [P0-02 Build Architecture Gates](phase0/P0-02_BUILD_ARCHITECTURE_GATES.md) | Primary CUDA architecture defaults, allowlist and peer-ADA distinction |
 | [P0-02 Build Target/CI/Release Matrix](phase0/P0-02_BUILD_TARGET_CI_RELEASE_MATRIX.md) | Target architecture assignments, PEER_ADA source reconciliation, CI and artifact architecture coverage |
+| [P0-03 CUDA Translation Unit Inventory](phase0/P0-03_CUDA_TRANSLATION_UNIT_INVENTORY.md) | Complete tracked .cu/.cuh path inventory and subsystem counts |
 
 ## Phase 0 evidence convention
 
@@ -32,5 +33,5 @@ Do not convert assumptions into confirmed facts. Record unavailable evidence as 
 
 ## Status
 
-- Phase 0: `IN_PROGRESS` — P0-01 and P0-02 complete; P0-03 through P0-11 remain open.
+- Phase 0: `IN_PROGRESS` — P0-01 and P0-02 complete; P0-03 in progress; P0-04 through P0-11 remain open.
 - Implementation: `NOT_AUTHORIZED`.
