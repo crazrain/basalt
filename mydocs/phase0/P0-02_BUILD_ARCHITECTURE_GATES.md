@@ -246,7 +246,7 @@ No source, build, workflow, model, or runtime files were modified. No configure,
 - `sampler.cu`: sampling kernels are present in the peer codegen list, but sampling occurs after the model's peer expert results are joined; no peer sampling call was identified.
 - `wait_abort.cu`: the inspected TU contains host-side mapped abort-word allocation/access and no `__global__` kernel definition. It is multi-device control support, but the added SM89 device-code requirement is not established by this file itself.
 - `mmq_host.cu`: it supplies the MMQ host-side CUDA glue and function loading; it participates in the peer MMQ call path, but it is not itself a peer arithmetic kernel.
-- The five entries above are not to be deleted or changed in Phase 0. Their compile-list presence may be intentional for shared code, future use, or build consistency; the exact necessity is unresolved.
+- The six entries above are not to be deleted or changed in Phase 0. Their compile-list presence may be intentional for shared code, future use, or build consistency; the exact necessity is unresolved.
 
 ### Architecture implication
 
