@@ -257,10 +257,10 @@ The source inventory supports several distinct classes rather than one undiffere
 
 This is important for a future SM89-primary design: the first class can offer reusable Ada-compatible algorithms, but it does **not** establish that the primary attention, dense, KV, sampler, or full-model decode stack is SM89-ready. A primary port must independently inventory and validate those paths.
 
-### Remaining P0-02 work
+### P0-02 package status
 
-- Reconcile every broad-list entry that lacks a confirmed peer runtime caller, without changing the build.
-- Complete an exhaustive target-level primary architecture assignment map, including model-local CMake and generated/implicit target properties.
-- Keep P0-02 **PARTIAL** until those items are resolved and CI/package propagation is documented.
+**P0-02 is COMPLETE.** The companion [Build Target, CI, Release, and Container Matrix](P0-02_BUILD_TARGET_CI_RELEASE_MATRIX.md) closes the target-level architecture inventory and CI/release/container propagation review. It also records the exact PEER_ADA source list and distinguishes confirmed peer execution from broad-list entries whose individual compile rationale is still unresolved.
+
+The unresolved rationale for six broad-list entries is explicitly retained for P0-11; it is not treated as evidence that those files execute on an SM89 peer. The primary-versus-peer architecture boundary is now unambiguous.
 
 No source, CMake, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
