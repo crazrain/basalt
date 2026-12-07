@@ -100,17 +100,15 @@ Each line below gives a repository directory followed by every `.cu` basename in
 - `src/prefill/mmq/`: `mma.cuh`, `mmq.cuh`, `mmq_common.cuh`, `mmq_config.cuh`, `mmq_load_tiles.cuh`, `mmq_vec_dot.cuh`, `quantize.cuh`, `vecdotq.cuh`
 - `src/vision/`: `vision_kernels.cuh`
 
-## 6. Initial compatibility focus
+## 6. P0-03 completion status
 
-The inventory is not a compatibility claim. It establishes the complete tracked file universe to classify in later P0-03 passes.
+**P0-03 is COMPLETE.** The recursive tracked-file inventory is exhaustive for the pinned source tree and includes:
+- 184 `.cu` translation units, classified as 171 production, 12 test-only and 1 standalone conversion-tool TU;
+- 46 `.cuh` device headers, each assigned to a functional subsystem;
+- CMake ownership and primary/peer architecture assignment for shared and model-specific production TUs;
+- model-level decode/prefill callers for Qwen4Exp and six other model families;
+- explicit core, vision, parity-test and tooling boundaries.
 
-The first source-reading clusters should be:
-1. Shared CUDA primitives: `src/kernels/cuda` and `include/basalt/kernels`.
-2. Architecture-heavy compute paths: Qwen4Exp dense/MoE/attention/KV, plus FP8/FP4/TMA headers.
-3. Prompt/MMQ and peer support: `src/prefill`, especially MMQ and format instances.
-4. Model-specialized paths: DeepSeek, GLM, Hy4, Inkling, ERNIE, Gemma.
-5. GPU tests and conversion utilities, kept separate from production runtime files.
-
-For every kernel-level finding, the next reports will add the symbol, caller chain, shapes/dtypes, architecture/API assumptions, fallback and evidence status. This inventory alone does not classify any TU as SM89-compatible.
+The classification is a source-ownership and runtime-role inventory. It is not a compatibility verdict. Generated/template instantiations, exact architecture guard semantics, minimum SM versions, numerical fallback behavior and SM89-primary feasibility are handled by P0-04, P0-05, P0-06, P0-07 and P0-09. No model is declared SM89-primary compatible from this inventory.
 
 No source, build configuration, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference operation was run.
