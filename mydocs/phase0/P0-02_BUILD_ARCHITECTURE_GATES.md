@@ -198,3 +198,69 @@ No source, build, workflow, model, or runtime files were modified. No configure,
 - **Unresolved:** match every root-level `PEER_ADA` per-source codegen exception to the exact runtime kernels and all `peer_ada=true` model declarations. This is the next focused source-inventory task.
 
 No source, build, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
+
+## Atomic investigation 4 — PEER_ADA source exceptions mapped to runtime paths
+
+**Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`
+
+### P0-02-A14 — Exact inventory and role classification
+
+- **Status:** PARTIAL — peer execution paths are confirmed for the major model-specific groups; some files in the broad codegen list do not have a confirmed SM89 peer kernel caller.
+- **Primary evidence:** root `CMakeLists.txt`, blob SHA `5837ce220d5f27839101a75a4f93296730ae7a2c`.
+- **Inventory count:**
+  - The main `PEER_ADA` source-property list contains **38 entries / 37 unique CUDA translation units**.
+  - `src/prefill/mmq/instances/mmq_nvfp4.cu` is listed twice in that property list. The repeated path is a duplicate entry, not evidence of a separately declared target or second object.
+  - A separate `PEER_ADA` block adds `src/models/qwen4exp/kernels/q80_vhead.cu`; another adds `tests/prefill/peer_share_parity.cu`.
+  - Total unique source files receiving these peer-related SM89 additions: **39** (37 main-list files + Qwen4 vocabulary head + peer-share parity test).
+- **CMake locators:** `CMakeLists.txt:820-864`, `941-945`, `2560-2569`.
+
+### Confirmed peer execution groups
+
+| Source group | Runtime evidence | Classification |
+|---|---|---|
+| `qwen4exp/kernels/dec_moe.cu` + four `dec_moe_peer_q*_m*.cu` variants | `Verifier::dm_begin` launches `dec_moe_peer_launch` on the peer device; the host wrapper selects the four variant entrypoints | **CONFIRMED peer decode** |
+| `prefill/moe_mmq.cu`, `mmq_host.cu`, `mmq/quantize.cu`, 20 unique `mmq/instances/*.cu` files | `PeerShare::products` runs MMQ products and activation quantization on its peer stream; model callers include Qwen4Exp, DeepSeek-V4.1, and Hy4-flash | **CONFIRMED peer prompt products** |
+| `kernels/cuda/iq_kernels.cu` | `PeerExperts::arm` invokes `quantize_q8_1_rows_copy` and `native_expert_grouped`; both are implemented in this TU | **CONFIRMED peer expert compute** |
+| `kernels/cuda/elementwise.cu` | `PeerExperts::arm` invokes `wait_word` and `scatter_rows_f32`; both are implemented here | **CONFIRMED peer synchronization/output staging** |
+| `deepseek41/prefill_ffn.cu` | `prefill_ffn.cpp` builds a `PeerShare::Layer` callback that invokes `swiglu_split_clamped` on peer rows | **CONFIRMED DeepSeek peer prompt activation** |
+| `hy4flash/kernels/ops.cu` | `hy4flash/session.cpp` builds its peer `PeerShare::Layer` callback using `swiglu_split_clamped` | **CONFIRMED Hy4-flash peer prompt activation** |
+| `qwen4exp/kernels/q80_vhead.cu` | `decode/verify/head_split.cpp` copies vocabulary rows to `dm_->pdev` and launches `q80p_vhead`, fetch, and list operations there | **CONFIRMED Qwen4 peer vocabulary-head split** |
+| `tests/prefill/peer_share_parity.cu` | CMake describes its second-card SwiGLU and marks it for SM89 when `PEER_ADA` is enabled | **CONFIRMED test-only peer path** |
+
+### Source-level details and evidence
+
+- **Qwen4 decode peer:** `src/models/qwen4exp/decode/verify/expert_execution.cpp:10-73` constructs `DmPeerArgs` and calls `dec_moe_peer_launch` under the peer device context. `src/models/qwen4exp/kernels/dec_moe_host.cuh:285-310` selects `dm_peer_fn_q0_m0`, `q0_m1`, `q1_m0`, or `q1_m1`. The four tiny variant TUs each return the corresponding `dm_peer_kernel<Q2,MIX>` instantiation.
+- **Qwen4 local VRAM path:** `src/models/qwen4exp/decode/verify/record_moe.cpp:120-130` calls `dec_moe_vram` for the verifier's local VRAM tier. The peer device has its separate `dm_peer` ring path. No direct call to `dec_moe_vram` on the SM89 peer was located; its inclusion in the broad PEER_ADA list is therefore **UNRESOLVED as peer-required codegen**, not proof of peer execution.
+- **Qwen4 persistent MoE path:** `pk_moe.cu` defines `pk_moe_experts`; the explicit call site located is `tests/models/qwen4exp/kernels/pk_moe_bench.cpp`. No production model-runtime caller was located in this pass. Classify its reason for PEER_ADA compilation as **UNRESOLVED / benchmark-visible**, not confirmed peer runtime.
+- **MMQ peer prompt path:** `src/prefill/peer_share.cpp:149-180` gathers peer activation rows, runs `mmq::Product`, invokes the layer's activation callback, quantizes the hidden rows, and runs the down product. `src/models/qwen4exp/prefill/peer_experts.cpp:16-71`, `src/models/deepseek41/prefill_ffn.cpp:503-551`, and `src/models/hy4flash/session.cpp:2865-2884` provide concrete model callbacks and call paths.
+- **Generic peer expert path:** `src/core/peer_experts.cpp:426-462` runs Q8_1 row quantization, grouped native expert compute, and mapped-row scatter under `On(device_)`. The quantizer/grouped kernels are in `iq_kernels.cu`; `wait_word` and `scatter_rows_f32` are in `elementwise.cu`.
+- **DeepSeek and Hy4 activation kernels:** `src/models/deepseek41/prefill_ffn.cpp:503-520` wires the DeepSeek callback; `src/models/hy4flash/session.cpp:2865-2884` wires Hy4's callback. Both execute inside the peer-share product pipeline, not merely a primary-card model path.
+- **Qwen4 vocabulary head:** `src/models/qwen4exp/decode/verify/head_split.cpp:80-126` prepares buffers and copies the peer's vocabulary weight slice to `dm_->pdev`, then performs the head share on that device.
+- **MMQ format breadth:** the main CMake list includes 20 distinct per-format instance files. NVFP4 is explicitly annotated as an integer per-16-scale peer dot path with no FP4 tensor cores. This is a useful concrete Ada strategy: the peer path need not rely on Blackwell FP4 Tensor Cores for those expert products.
+
+### Broad-list entries not yet justified as peer-required
+
+- `dec_moe_vram.cu`: its confirmed caller is the local VRAM-tier branch in `record_moe.cpp`; no peer-device caller found.
+- `pk_moe.cu`: explicit invocation found in its benchmark, but no production runtime call site found.
+- `quantize_act.cu`: this file implements Q8_0 activation quantization; the confirmed `PeerExperts` path uses Q8_1 quantization from `iq_kernels.cu`. A separate SM89 peer caller was not confirmed.
+- `sampler.cu`: sampling kernels are present in the peer codegen list, but sampling occurs after the model's peer expert results are joined; no peer sampling call was identified.
+- `wait_abort.cu`: the inspected TU contains host-side mapped abort-word allocation/access and no `__global__` kernel definition. It is multi-device control support, but the added SM89 device-code requirement is not established by this file itself.
+- `mmq_host.cu`: it supplies the MMQ host-side CUDA glue and function loading; it participates in the peer MMQ call path, but it is not itself a peer arithmetic kernel.
+- The five entries above are not to be deleted or changed in Phase 0. Their compile-list presence may be intentional for shared code, future use, or build consistency; the exact necessity is unresolved.
+
+### Architecture implication
+
+The source inventory supports several distinct classes rather than one undifferentiated “Ada kernel set”:
+1. **Peer execution kernels:** direct second-device expert, prompt, and vocabulary-head work.
+2. **Shared host/runtime support:** dispatch, mapped-memory coordination, and MMQ host glue.
+3. **Broadly compiled or test/benchmark code:** present in the SM89 list without a confirmed production peer-device caller.
+
+This is important for a future SM89-primary design: the first class can offer reusable Ada-compatible algorithms, but it does **not** establish that the primary attention, dense, KV, sampler, or full-model decode stack is SM89-ready. A primary port must independently inventory and validate those paths.
+
+### Remaining P0-02 work
+
+- Reconcile every broad-list entry that lacks a confirmed peer runtime caller, without changing the build.
+- Complete an exhaustive target-level primary architecture assignment map, including model-local CMake and generated/implicit target properties.
+- Keep P0-02 **PARTIAL** until those items are resolved and CI/package propagation is documented.
+
+No source, CMake, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
