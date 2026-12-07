@@ -67,11 +67,10 @@ The entrypoints below are representative exported wrappers or central symbols fo
 
 The use of `mma.sync`, `cp.async`, `ldmatrix`, mbarrier, clusters, or TMA is recorded as a source marker only. P0-04 will determine minimum architecture, guards, runtime selection, and viable SM89 alternatives; no compatibility verdict is assigned here.
 
-## 4. Remaining P0-03 work
+## 4. P0-03 completion and handoff
 
-- Map model-specific CUDA TUs (Qwen4Exp, DeepSeek, GLM, Inkling, ERNIE, Gemma and Hy4) to their public wrappers and model-layer callers.
-- Map the 46 device headers to their includers, instantiations and architecture-dependent operations.
-- Finish the end-to-end call graph from model adapter/layer to CUDA launcher for every relevant production kernel; keep tests and benchmark-only code separate.
-- Attach each symbol to P0-04 hardware-feature evidence and P0-09 model compatibility.
+**P0-03 is COMPLETE.** All 32 shared CUDA translation units have a documented CMake target, role and representative kernel/entrypoint; non-kernel TUs and schedule/format instantiations are explicitly distinguished. Model target/caller maps, header inventory, test-only paths and tool/vision/core ownership are recorded in the companion P0-03 reports.
+
+The precise minimum compute capability, every architecture guard's effective branch, and the Ada alternative for TMA/cluster/FP8/NVFP4 operations are deliberately assigned to P0-04. This is a hardware-feature compatibility analysis, not a missing file-inventory task.
 
 No source, build configuration, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference operation was run.
