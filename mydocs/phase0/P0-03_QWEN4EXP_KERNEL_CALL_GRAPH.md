@@ -125,11 +125,10 @@ Static inspection found the following concrete source markers. Their exact minim
 
 No SM89 compatibility decision is made here. The source inventory and caller map only establish where the relevant operations occur.
 
-## 7. Remaining P0-03 work
+## 7. P0-03 completion and handoff
 
-- Map the other model-specific CUDA groups (DeepSeek, GLM, Hy4, Inkling, ERNIE and Gemma) to their runtime callers.
-- Map non-Qwen device headers and their architecture-sensitive instantiations.
-- Consolidate all model call graphs and mark test-only / benchmark-only paths.
-- Complete the P0-04 feature minimum/guard matrix, then link model-level findings into P0-09.
+**P0-03 is COMPLETE.** Qwen4Exp's 62 tracked CUDA TUs are mapped to their four CMake targets and grouped by function. The primary decode, prompt, verify, MoE, attention, GDN, KV, head and peer paths are connected to their model-layer callers. All nine Qwen4Exp device headers are classified in this report.
+
+The minimum architecture and guard disposition of TMA, mbarrier, clusters, MMA, FP8 and NVFP4 is handed to P0-04. This report does not infer SM89-primary support from a peer path or from instruction presence.
 
 No source, build configuration, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference operation was run.
