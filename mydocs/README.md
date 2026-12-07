@@ -37,5 +37,5 @@ Do not convert assumptions into confirmed facts. Record unavailable evidence as 
 
 ## Status
 
-- Phase 0: `IN_PROGRESS` — P0-01 and P0-02 complete; P0-03 in progress; P0-04 through P0-11 remain open.
+- Phase 0: `IN_PROGRESS` — P0-01, P0-02 and P0-03 complete; P0-04 partially investigated; P0-05 through P0-11 remain open.
 - Implementation: `NOT_AUTHORIZED`.
