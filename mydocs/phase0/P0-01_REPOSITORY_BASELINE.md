@@ -170,7 +170,73 @@ From `CONTRIBUTING.md` → **Scope**, **What every change must include**, **Code
 
 `CONTRIBUTING.md` says not to add notes, scratch files, or generated reports to the upstream project repository. The `mydocs/` tree in this work branch exists because the repository owner explicitly requested a dedicated location for the SM89 port plan and investigation records. It is intentionally isolated from product source, build, runtime, and upstream documentation paths. Before any upstream-facing pull request, this repository-owner planning material must be reviewed separately against the upstream contribution policy; it must not be silently presented as ordinary product documentation.
 
-## 8. Remaining P0-01 work
+## 8. Nested source, model, test, and benchmark layout
+
+This inventory is derived from the complete recursive Git tree at main commit `03e897d4d5534075733607eddce2e04832d4c213` (tree `6721da2413dcd20b18093257832e36e396f0c566`). It describes tracked paths, not build inclusion or runtime reachability.
+
+### 8.1 Engine source layout
+
+| Path | Observed role from path/name | Inventory |
+|---|---|---|
+| `src/core/` | Device, memory, model-file, pinned-memory, KV and region-copy implementation | Includes CUDA and C++ files |
+| `src/dense/` | Dense model execution | Model implementation files |
+| `src/kernels/cuda/` | Shared CUDA kernels and device headers | 40 files: 32 `.cu`, 7 `.cuh`, 1 `.hpp` |
+| `src/kernels/cpu/` | CPU kernel/reference implementations | 40 files, including nested `ggml/` |
+| `src/model/` | Model registry, GPU checks, multi-GPU, peer/split hooks, flags and stage tuning | Shared model/runtime layer |
+| `src/models/` | Per-model adapters and model-specific kernels | 508 files: 247 `.cpp`, 127 `.hpp`, 107 `.cu`, 13 `.cuh`, 9 `.inc`, 5 `.cmake` |
+| `src/platform/` | Platform-specific implementation seam | Platform subsystem |
+| `src/prefill/` | Prefill implementation | Includes nested `mmq/` |
+| `src/program/` | CLI, generate, grammar, serve, tokenizer program areas | Program entry/support layer |
+| `src/spec/`, `src/ngram/`, `src/vision/`, `src/artifact/` | Speculative, ngram, vision, and artifact subsystems | Separate source areas |
+
+The per-model source directories visible under `src/models/` are:
+`deepseek41`, `ernie55`, `gemma4`, `glm5next`, `hy4flash`, `inkling2`, `qwen35`, and `qwen4exp`.
+
+**Important coverage rule:** CUDA work is not confined to `src/kernels/cuda/`. The tree contains 107 `.cu` files under `src/models/` alone. P0-03 must inventory shared and model-local CUDA translation units together.
+
+### 8.2 Header layout
+
+`include/basalt/` mirrors the major implementation domains: `artifact`, `core`, `dense`, `ggml`, `kernels`, `model`, `models`, `ngram`, `platform`, `prefill`, `program`, `spec`, and `vision`.
+
+Observed kernel header families include:
+- `include/basalt/kernels/fp8_tma/`
+- `include/basalt/kernels/kv_*.cuh`
+- `include/basalt/kernels/mma_f16.cuh`
+- `include/basalt/kernels/moe_ffn.hpp`
+- Model-local headers below `include/basalt/models/<model>/`, including Qwen4 decode and kernel interfaces.
+
+These names identify promising P0-03/P0-04 inspection targets; they do not by themselves prove that a path is SM89-incompatible.
+
+### 8.3 Test layout
+
+| Path | Tracked files | Initial classification |
+|---|---:|---|
+| `tests/cuda/` | 6 | CUDA-related integration/behavior tests (all six are `.cpp` by extension) |
+| `tests/kernels/` | 67 | Kernel correctness/parity and CPU kernel tests; includes 5 `.cu` files |
+| `tests/models/` | 105 | Model-level tests; includes per-model subtrees and kernel parity/bench files |
+| `tests/core/` | Present | Core memory, loader, expert, KV, and protocol coverage |
+| `tests/data/` | Present | Tracked fixtures and input data, including native expert and video fixtures |
+| Other `tests/<subsystem>/` | Present | Mirrors artifact, common, model, ngram, platform, prefill, program, spec, and vision areas |
+
+A directory named `tests/cuda/` does not mean every test there is a CUDA translation unit. The extension inventory must be kept separate from the test's semantic purpose and the actual build target.
+
+### 8.4 Serving, tools, and evidence assets
+
+- `serve/` has `api/`, `engine/`, `models/`, `tests/`, `util/`, and `web/`. The server-side model modules and API tests are distinct from the C++ model adapters.
+- `tools/convert/` contains model conversion/packing utilities and tests; `tools/migrations/` contains configuration migration tests; `tools/port/` and `tools/vision/` are separate tool areas.
+- `tools/quality_suite/` contains quality-suite scoring and analysis code.
+- `data/bench/` contains 28 tracked `.ids` benchmark input files, organized both globally and by selected model.
+- `docs/models/` contains 11 model Markdown files and `models.json`; `docs/precision/` contains 15 precision/quality documents.
+- `.github/workflows/` and `.github/actions/` are the tracked CI automation areas.
+
+### 8.5 Classification limits
+
+- The counts above are Git-tracked file counts at the baseline commit; ignored, generated-at-build-time, downloaded, or external files are not represented in the Git tree.
+- Path names and extensions do not establish whether a source file is compiled for a given target. Actual CMake source lists, compile definitions, generated sources, and architecture guards belong to P0-02/P0-03.
+- Tests and fixtures are not automatically evidence of runtime feature support; their targets and execution conditions belong to P0-10.
+- The directory roles in this section are CONFIRMED as path topology; the semantic role descriptions are LIKELY until the relevant source and build definitions are inspected.
+
+## 9. Remaining P0-01 work
 
 This work package remains `IN_PROGRESS`. The baseline, repository guidance, and high-level code-boundary portions are recorded. Remaining work:
 
