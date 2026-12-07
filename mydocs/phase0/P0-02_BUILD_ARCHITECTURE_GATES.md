@@ -58,3 +58,56 @@ The root configuration has a hard primary-GPU allowlist of one compute capabilit
 4. Check CI and packaging architecture lists for independent SM120/SM121 gates.
 
 No source, build configuration, workflow, model, or runtime files were changed. No configure, build, test, benchmark, or inference command was run.
+
+## Atomic investigation 2 — target-level CUDA architecture assignment
+
+**Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`
+
+### P0-02-A06 — Most CUDA targets inherit the primary architecture
+
+- **Status:** CONFIRMED
+- **Path / locator:** `CMakeLists.txt:887-900` (kernel libraries), `CMakeLists.txt:2425-2450` (MMQ and prompt libraries)
+- **Blob SHA:** `5837ce220d5f27839101a75a4f93296730ae7a2c`
+- **Observed:** `kernels` and `mmq` are defined as CUDA static libraries without an explicit target `CUDA_ARCHITECTURES` override in the inspected blocks. The project-level `CMAKE_CUDA_ARCHITECTURES` therefore governs their ordinary CUDA compilation. This is also the case for multiple CUDA model libraries in the root file unless a target-specific property is set.
+- **SM89 implication:** These ordinary targets do not become SM89-capable merely because peer-only files are compiled with an additional SM89 code-generation option.
+
+### P0-02-A07 — A-variant targets are explicitly specialized to the primary Blackwell architecture
+
+- **Status:** CONFIRMED
+- **Path / locator:** `CMakeLists.txt:343`, `CMakeLists.txt:899`, `CMakeLists.txt:2462-2530`, `CMakeLists.txt:2642`
+- **Blob SHA:** `5837ce220d5f27839101a75a4f93296730ae7a2c`
+- **Observed:** Several libraries and parity targets set `CUDA_ARCHITECTURES=${BASALT_CUDA_ARCH_A}`. The variable is generated in `cmake/target_arch.cmake:34` as `${BASALT_CUDA_CC}a-real`. Examples include `inkling2_experts`, `kernels_tile`, `prefill_fp8`, `fp8_tma`, `window_gemm`, `prefill_fp4`, `prefill_mxfp8`, `prefill_i8`, and `prefill_q8`.
+- **SM89 implication:** On the current accepted primary architectures, these become `120a-real` or `121a-real`; they are not Ada targets. The code comments associate several of these targets with block-scaled MMA, NVFP4, or SM120a-specific instruction use. An SM89 port cannot simply substitute 89 into this A-variant variable.
+
+### P0-02-A08 — PEER_ADA adds SM89 code generation to a fixed source-file list
+
+- **Status:** CONFIRMED
+- **Path / locator:** `CMakeLists.txt:823-867`
+- **Blob SHA:** `5837ce220d5f27839101a75a4f93296730ae7a2c`
+- **Observed:** When `PEER_ADA` is enabled, CMake defines `BASALT_PEER_ADA=1` and appends `--generate-code=arch=compute_89,code=sm_89` to a fixed list of peer-oriented translation units. The block appears before the relevant targets are created, as its comment requires.
+- **SM89 implication:** This is additive code generation for selected source files, not a global change to `CMAKE_CUDA_ARCHITECTURES` or the A-variant targets. The peer list includes selected expert, MMQ, quantization, sampler, elementwise, and model-specific peer-share files; it does not establish complete SM89 primary coverage.
+
+### P0-02-A09 — Peer-only source exceptions extend beyond the main PEER_ADA list
+
+- **Status:** CONFIRMED
+- **Path / locator:** `CMakeLists.txt:941-944`, `CMakeLists.txt:2565-2570`
+- **Blob SHA:** `5837ce220d5f27839101a75a4f93296730ae7a2c`
+- **Observed:** Additional conditional blocks append explicit SM89 code generation to `q80_vhead.cu` and to the `peer_share_parity.cu` test when `PEER_ADA` is enabled.
+- **SM89 implication:** The peer architecture footprint is distributed across multiple CMake blocks, not fully represented by the central source-file list alone. A complete PEER_ADA source inventory still needs a dedicated pass over all CMake files and runtime consumers.
+
+### Target-level conclusion
+
+The build has two distinct compilation lanes:
+
+1. **Primary lane:** targets inherit the validated single-capability `CMAKE_CUDA_ARCHITECTURES`, with selected Blackwell-specialized targets explicitly using the corresponding `a-real` architecture.
+2. **Peer lane:** selected source files receive an additional explicit `sm_89` code-generation option under `PEER_ADA`.
+
+This confirms that peer SM89 code is a narrow additive lane layered onto a Blackwell primary build. It is not a reusable global SM89 primary configuration.
+
+### Remaining work
+
+- Enumerate every `PEER_ADA` source exception and its consuming target/runtime call path.
+- Inspect other CMake modules and model-specific CMake files for target architecture overrides.
+- Trace `BASALT_CUDA_CC` compile-time guards and runtime device capability checks.
+
+No source, build, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference command was run.
