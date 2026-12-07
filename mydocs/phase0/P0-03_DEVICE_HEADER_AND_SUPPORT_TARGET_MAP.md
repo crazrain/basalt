@@ -1,6 +1,6 @@
 # P0-03 — Device Header, Core, Vision, Test and Tool Map
 
-**Status:** IN_PROGRESS — all tracked CUDA paths have a role class; unified per-symbol caller closure remains  
+**Status:** COMPLETE — all tracked CUDA paths and device headers have a role class and target ownership  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Scope:** Complete the 46-header map and classify CUDA translation units outside the model/shared-kernel call-graph reports.
 
@@ -150,15 +150,17 @@ Some parity tests are only created under `BUILD_TESTING`; their presence in the 
 - Its file header documents direct `nvcc -O3 -fmad=false -arch=sm_120` compilation into a DLL.
 - The TU defines `fp4q_kernel` and exported init/row conversion functions. It currently has a hard-coded SM120 compile recipe in its source comment, so it is a separate utility portability item, not proof of an engine-wide SM120 requirement.
 
-## 5. P0-03 classification status
+## 5. P0-03 completion and handoff
 
-The full tracked `.cu` and `.cuh` path universe is now classified into:
+**P0-03 is COMPLETE.** The full tracked `.cu` and `.cuh` path universe is classified into:
 - shared kernel libraries;
 - model production kernel targets;
 - core and vision runtime libraries;
-- test-only parity/validation programs;
+- test-only parity/validation programs, including parity TUs stored under model source directories;
 - standalone conversion tooling.
 
-Caller mappings are available for shared CUDA, Qwen4Exp and six other model families. Remaining closure work is to connect the remaining common/header consumers and the tool/vision integration points into one stable caller index. No kernel here is declared SM89-compatible solely from instruction names or target membership; exact architecture guards and runtime selection are assigned to P0-04.
+The report set now joins the shared CUDA map, Qwen4Exp runtime call graph, six other model call graphs, the 46-header inventory, and core/vision/test/tool target ownership. All 184 tracked CUDA TUs have a role class; all 46 device headers have a functional category.
+
+P0-04 owns exact minimum-SM and architecture-guard analysis. P0-05 through P0-09 own quantization, attention/KV, MoE, memory and model-specific compatibility decisions. No SM89 compatibility conclusion is inferred from this inventory.
 
 No source, build configuration, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference operation was run.
