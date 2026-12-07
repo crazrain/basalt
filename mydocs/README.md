@@ -19,6 +19,8 @@ This directory contains the planning and source-analysis documents for adding na
 | [P0-02 Build Architecture Gates](phase0/P0-02_BUILD_ARCHITECTURE_GATES.md) | Primary CUDA architecture defaults, allowlist and peer-ADA distinction |
 | [P0-02 Build Target/CI/Release Matrix](phase0/P0-02_BUILD_TARGET_CI_RELEASE_MATRIX.md) | Target architecture assignments, PEER_ADA source reconciliation, CI and artifact architecture coverage |
 | [P0-03 CUDA Translation Unit Inventory](phase0/P0-03_CUDA_TRANSLATION_UNIT_INVENTORY.md) | Complete tracked .cu/.cuh path inventory and subsystem counts |
+| [P0-03 Shared CUDA Kernel Map](phase0/P0-03_SHARED_CUDA_KERNEL_MAP.md) | Shared CUDA responsibilities, launch wrappers, target ownership and architecture markers |
+| [P0-03 Qwen4Exp Kernel Call Graph](phase0/P0-03_QWEN4EXP_KERNEL_CALL_GRAPH.md) | Qwen4Exp target/source mapping, decode/prefill call graph and device-header roles |
 
 ## Phase 0 evidence convention
 
