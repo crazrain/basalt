@@ -201,11 +201,10 @@ Key evidence:
 4. **The peer lane is much narrower than the primary inference graph.** Even where a model has Ada peer support, the primary QSA/MLA/HCA/GDN/dense/attention path continues to use the primary architecture's own kernels.
 5. **Parity and benchmark TUs remain a separate category.** DeepSeek cache-row parity and Inkling's KV INT8/NVFP4 parity tests do not belong in the production model compatibility matrix.
 
-## 5. Remaining P0-03 work
+## 5. P0-03 completion and handoff
 
-- Complete target/caller mapping for the 46 device headers, including shared and non-Qwen model headers.
-- Finish `src/core`, `src/vision`, `tools/convert`, and all GPU test TUs; ensure every tracked CUDA TU is tagged production, test, benchmark or tool.
-- Reconcile all call maps with a unified symbol index, then mark P0-03 complete only after every relevant production TU has a caller or an explicit no-caller classification.
-- Feed the feature markers and model graph into P0-04 and P0-09; do not assign SM89 compatibility from this report alone.
+**P0-03 is COMPLETE.** All 45 non-Qwen/non-shared model CUDA TUs are assigned to production libraries or explicit parity/test-only targets. Major model-to-kernel execution paths and adapter GPU-mode declarations are recorded for DeepSeek, ERNIE, GLM, Hy4, Inkling and Gemma. The companion support-target report closes the common core/vision/tool and full device-header inventory.
+
+Exact compute-capability minima and fallback correctness for architecture-sensitive operations transfer to P0-04. Model-specific acceptance and format coverage transfer to P0-09. This report does not claim that any full model is already compatible with an SM89 primary GPU.
 
 No source, build configuration, workflow, model, or runtime files were modified. No configure, build, test, benchmark, or inference operation was run.
