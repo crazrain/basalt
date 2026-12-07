@@ -16,6 +16,7 @@ This directory contains the planning and source-analysis documents for adding na
 |---|---|
 | [SM89 Native Port Plan](SM89_NATIVE_PORT_PLAN.md) | Goals, architecture boundaries, phases, acceptance criteria |
 | [Phase 0 Analysis Breakdown](PHASE_0_ANALYSIS_BREAKDOWN.md) | Atomic investigation tasks, evidence requirements, status |\n| [P0-01 Repository Baseline](phase0/P0-01_REPOSITORY_BASELINE.md) | Canonical source snapshot, source/test layout, project constraints |\n| [P0-01 Build/Test/Bench Inventory](phase0/P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md) | Build, CTest, CI, benchmark and probe entrypoints |\n| [P0-01 Tracked/Generated Inventory](phase0/P0-01_TRACKED_GENERATED_THIRD_PARTY_INVENTORY.md) | Git-tracked files, generated outputs, fixtures and third-party code |
+| [P0-02 Build Architecture Gates](phase0/P0-02_BUILD_ARCHITECTURE_GATES.md) | Primary CUDA architecture defaults, allowlist and peer-ADA distinction |
 
 ## Phase 0 evidence convention
 
