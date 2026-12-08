@@ -141,20 +141,20 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 - `DenseI8::place()` requires input/output dimensions divisible by 128; `DenseI8::kAlign`, `codes_bytes()` and `scales_bytes()` align each tensor component to 256 bytes.
 - The A3B loader allocates the dense weight block and Q8_1 activation scratch with `cudaMalloc`.
 - `dense_tc()` / `dense_tc_pair()` select `dense_sk()` before Dense-TC for `kNativeI8Row` when the predicate passes.
-- For A3B input width 2048, the loader's 128-wide output and 256-byte pointer-alignment contract satisfies Dense-SK's output-row and weight-pointer requirements. Verify the ordinary Q8_1 window-column bound at runtime. Dense-SK performs Q8_1 × INT8 DP4A and applies the row FP32 scale.
+- For ordinary A3B dense decode projections with K=2048, the loader's 128-wide output and 256-byte pointer-alignment contract is compatible with Dense-SK's output-row and weight-pointer requirements; verify the window-column bound at runtime. The shared expert is not Dense-SK: A3B has `shared_expert_intermediate_size=512`, and `moe_shared()` / `shared_expert_multi()` route its quantized gate/up/down matrices through the distinct `shared_expert` implementation and `native_mmvq` Q8_1 path.
 
 **Implementation intent:**
 1. Enumerate every A3B **decode** dense projection name and actual `(n_in,n_out,ncols)`; keep the prompt `Gemm::i8_multi` route assigned to PH1-18.
 2. Demonstrate the INT8-row load path and confirm row scale pointer/offset semantics.
 3. Verify actual pointers for weights, second paired weight and Q8_1 activations satisfy alignment.
 4. Make SM89 explicitly select Dense-SK when all predicates pass.
-5. Confirm each mandatory A3B **decode** caller has a safe route. Dense-SK covers K=2048/4096 when row/alignment/window predicates pass; it does not cover a K=512 shared-expert down projection. Trace the actual shared-expert decode caller and select a supported native-MMVQ/DP4A path or add an explicit Ada variant. Never send an ineligible K=512 projection to the SM90-only Dense TC body. The prompt INT8 route is owned by PH1-18.
+5. Confirm each mandatory A3B **decode** caller has a safe route. Dense-SK covers K=2048/4096 when row/alignment/window predicates pass. The shared expert down projection is K=512 and uses the separate `shared_expert` / `native_mmvq` Q8_1 path in the current decode call chain (`decode/layer.cpp:338-365`; verifier `record_layer.cpp:467-489`). Validate this path on SM89; do not force K=512 through Dense-SK or Dense TC. The prompt INT8 route is owned by PH1-18.
 6. Keep the existing Dense TC path unchanged on SM120/SM121.
 7. Retain pair-kernel optimization only when both matrices independently satisfy the supported type and alignment contracts.
 
 **Acceptance:**
 - Machine-generated or test-logged projection matrix covers QSA, GDN, shared-expert and all other A3B INT8 projections.
-- Every mandatory A3B decode projection selects Dense-SK only when its actual K/output/alignment/window predicates pass; K=512 shared-expert decode work is explicitly traced to its own safe kernel path. Prompt INT8 is verified separately under PH1-18.
+- Every mandatory A3B decode projection selects Dense-SK only when its actual K/output/alignment/window predicates pass; the K=512 shared-expert decode path is tested through `shared_expert` / `native_mmvq`. Prompt INT8 is verified separately under PH1-18.
 - Every row reports the selected kernel and why.
 - Tests cover aligned/misaligned pointers, output rows just inside/outside the row multiple, single and paired projections, and column boundaries.
 - SM89 path parity is checked against a reference with max abs/rel and RMS errors.
