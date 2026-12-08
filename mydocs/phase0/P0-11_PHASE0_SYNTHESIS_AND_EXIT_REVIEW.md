@@ -119,6 +119,10 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-13 | High | Hosted CI is not a physical SM89 GPU validator | Existing CI primarily covers CPU tests and architecture packaging | Add authorized physical RTX4090 validation and retain SM120/121 regression |
 | R-14 | Medium | Flash-Next and optional features can expand scope | `kFlash` and A3B have distinct model shapes and pack contracts | Keep Flash-Next, drafting, vision/video and long context outside first A3B gate |
 | R-15 | Medium | A3B prompt QSA union path lacks dedicated parity coverage | Existing qsa_prompt_attn_parity covers per-query qsa_prompt_attn_batch, not qsa_prompt_attn_union which the A3B caller tries first | Add union, split-D and forced-resource-fallback parity at A3B geometry before QSA acceptance |
+| R-16 | Critical | A3B head_i8 links a Blackwell-only prefill_i8 library | T<=8 uses DP4A GEMV, but the same TU has TMA/mbarrier.cluster and the target is 120a/121a-only | Split or guard the GEMV code into an Ada-compilable target; ensure ordinary T=1 head dispatch uses it |
+| R-17 | High | W8A8 verifier windows over 8 tokens enter TMA GEMM | Current `gemm_segmented` uses DP4A GEMV only through T=8 | Implement a chunked <=8 DP4A fallback or keep >8 explicitly outside first A3B acceptance; never dispatch TMA on SM89 |
+| R-18 | Medium | Q8_0 embedding depends on mapped/pinned host allocation | NativeEmbed can fall back to VRAM if mapping fails; no physical SM89 memory evidence exists | Validate device alias, hot rows, failure fallback and report pinned/RAM/VRAM usage |
+| R-19 | Medium | PLE SSD/RAM behavior can dominate prompt latency or memory | Direct is default and uses PleReader; RAM locks the table; optional ple_dev uses a different mapped-host route | Verify active A3B row width and Direct/RAM identity; measure I/O, cache, staging, H2D overlap and RAM headroom |
 
 ## 6. Phase 0 exit checklist
 
