@@ -162,10 +162,10 @@ The model-specific shape and the actual row format give a precise PLE reader cac
 
 - A3B n_embd=2048; PLE row width is n_embd/16 = 128 values.
 - The standard table is IQ4_NL. PleTable::open derives IQ4_NL row bytes as (head_dim/32) * 18; for A3B this is (128/32)*18 = 72 bytes per row.
-- Qwen4Exp option defaults are ple_row_cache = 1<<20 rows and ple_inflight = 256 I/O requests; the PleIoOptions API default is also max_inflight=256 and cache_rows=1<<20. These are configuration defaults; the exact adapter-to-open binding still needs to be verified before treating them as observed runtime values. The generic header's “90 B/row” comment is a different 160-wide shape and must not be used for A3B.
+- Qwen4Exp option defaults are ple_row_cache = 1<<20 rows and ple_inflight = 256 I/O requests; the PleIoOptions API default is also max_inflight=256 and cache_rows=1<<20. The A3B loader explicitly overwrites both fields from those options in load/vision.cpp:37-49, then calls PleTable::open(o.model, err, pio) at line 58. The generic header's “90 B/row” comment is a different 160-wide shape and must not be used for A3B.
 - At 72 bytes/row, a 1,048,576-row Direct-reader cache has a nominal payload capacity of 72 MiB (excluding cache indexing/alignment/allocator overhead). This is the row cache, not the full PLE table.
-- The full standard IQ4_NL table size is ple_rows_from_GGUF * 72 bytes. Use the actual per_layer_token_embd.weight tensor's shape[1] from the A3B artifact to calculate it; no total is claimed from the generic source shape.
-- Direct mode does not retain the entire table in process RAM: it opens a bounded PleReader against the source file and fills the row cache. RAM mode stages/locks the full table using the RAM-backed reader, so its cost is the complete table size plus alignment/reader metadata.
+- The full standard IQ4_NL table size is ple_rows_from_GGUF * 72 bytes. The loader verifies head_dim * PLE_N_HEADS == model n_embd before attaching the table (vision.cpp:62-66), and wires the resulting PleTable into the session (vision.cpp:136-141,200; dispatch.cpp:170-180). Use the actual per_layer_token_embd.weight tensor's shape[1] from the A3B artifact to calculate it; no total is claimed from the generic source shape.
+- Direct mode does not retain the entire table in process RAM: it opens a bounded PleReader against the source file and fills the row cache. The A3B loader sets SSD keepalive to one page after 40 ms idle for a 60-second window after the last request, and disables keepalive in RAM mode (vision.cpp:49-58). RAM mode sets pio.lock=true, stages/locks the full table using the RAM-backed reader and logs whether locking succeeded (vision.cpp:42-48,72-82), so its cost is the complete table size plus alignment/reader metadata.
 - The converter guide documents a Q8_0 PLE splice as an alternative pack: Q8_0 rows are (128/32)*34 = 136 bytes, versus 72 bytes for IQ4_NL, and the guide records approximately 20.3 GiB for that Q8_0 table in --ple-io ram. This is a separate non-default artifact path and is not the standard A3B IQ4_NL memory requirement.
 
 ### Required measurements (add to the existing P0-08 budget record)
@@ -234,7 +234,9 @@ The memory-tier behavior is source-mapped at `03e897d4d5534075733607eddce2e04832
 | Prompt, MTP, late-window, late-room and graph reserve | src/models/qwen4exp/load/cache_size.cpp:117-180 |
 | Mapped-host probe, computed slot count and profile cap | src/models/qwen4exp/load/cache_size.cpp:180-205 |
 | PLE row format, actual GGUF shape, row count and Direct/RAM open behavior | src/models/qwen4exp/kernels/ngram.cpp:250-377 |
-| PLE mode, cache and in-flight defaults | include/basalt/models/qwen4exp/kernels/ngram.hpp:133-151; include/basalt/models/qwen4exp/options.hpp:20-22 |
+| PLE mode, row cache, in-flight count, SSD keepalive and actual open call | src/models/qwen4exp/load/vision.cpp:37-82,135-141,200 |
+| PLE mode/cache option defaults and API defaults | include/basalt/models/qwen4exp/options.hpp:20-22; include/basalt/models/qwen4exp/kernels/ngram.hpp:133-151 |
+| PLE pointer handoff to session/dispatch | src/models/qwen4exp/load/vision.cpp:200; src/models/qwen4exp/load/dispatch.cpp:170-180 |
 | Container-aware RAM inputs and resident floor | src/models/qwen4exp/load/resident_plan.cpp:216-260 |
 | Host complement, pinning, file cache and CPU topology inputs | src/models/qwen4exp/load/resident_plan.cpp:260-290 |
 
