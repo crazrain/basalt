@@ -4,7 +4,7 @@
 **Depends on:** Phase 0 evidence under `mydocs/phase0/`.  
 **Primary target:** RTX 4090 / SM89, Qwen4-35B-A3B (`qwen4exp`, `kA3b`).  
 **Secondary target:** Qwen3.8-Flash-Next (`kFlash`) only after shared code paths are proven.  
-**Detailed ticket source of truth:** [Phase 1 Kernel Task Breakdown](PHASE_1_KERNEL_TASK_BREAKDOWN.md) owns all `PH1-01` through `PH1-17` IDs; this overview uses `WP-01` through `WP-09` for broader workstreams.
+**Detailed ticket source of truth:** [Phase 1 Kernel Task Breakdown](PHASE_1_KERNEL_TASK_BREAKDOWN.md) owns all `PH1-01` through `PH1-18` IDs; this overview uses `WP-01` through `WP-09` for broader workstreams.
 
 ## 1. Objective
 
