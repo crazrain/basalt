@@ -1,6 +1,6 @@
 # P0-03 — Other Model CUDA Kernel and Runtime Call Graphs
 
-**Status:** IN_PROGRESS — six non-Qwen model groups mapped; common headers, core/vision support and remaining test-only TUs still need consolidation  
+**Status:** COMPLETE — six non-Qwen model groups, production/test boundaries and runtime paths mapped  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`
 
 ## 1. Scope and build-target classification
