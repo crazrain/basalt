@@ -72,7 +72,7 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - Greedy output and logits are compared against a recorded reference.
 - PLE works in both direct-I/O and RAM modes, with exact A3B active row width and ordered host-to-device ping-pong uploads.
 - Q8_0 token embedding row gathers work from mapped host memory and the selected hot-row/fallback allocation mode is reported.
-- The standard `head_i8` output head works on the Ada DP4A GEMV route for ordinary T=1 decode; no SM89 path reaches the TMA GEMM. Wider verifier windows are tested only against an explicit chunked fallback or are marked outside initial acceptance.
+- The standard `head_i8` output head's one-token `NativeHead::run()` wrapper reaches the Ada DP4A GEMV object; the verifier's `WindowRecorder::head()` actual-T call is tested independently. `T=1..8` uses the Ada DP4A object; `T>8` is rejected/deferred or handled by an explicit chunked fallback. No SM89 path reaches the TMA GEMM.
 - GPU/CPU expert tier transitions do not change expert identity or scale-tail values.
 
 ### Initial context and performance
@@ -145,7 +145,7 @@ This document defines validation design using the current source and existing te
 | QSA KV streaming | tests/models/qwen4exp/kernels/kv_stream_parity.cpp | Resident vs pinned-host pools, evictions, page-map invariants, segmented windows for FP16/INT8/Q4_0 | Physical SM89 PCIe copy ordering, slot reuse, page miss accounting and memory floors under the actual A3B configuration |
 | PLE Direct/RAM | `tests/ngram/ple_reader_test.cpp`, `ple_reader_concurrency_test.cpp`, `ple_reader_ram_test.cpp`, `tests/kernels/ple_gather_pool_test.cpp`, Qwen4Exp PLE parity tests | Reader correctness/concurrency and RAM staging; PLE arithmetic parity | Run exact A3B IQ4_NL table, compare Direct vs RAM row bytes/dequant values, validate two-buffer upload/event ordering, report SSD bytes/cache and RAM/pinned RAM |
 | Q8_0 embedding | Existing quantized embedding/dequant kernels; no A3B mapped-host acceptance test identified in this pass | `iq_embed_rows` / `iq_dequant_f32` ordinary CUDA row dequant | Add A3B mapped-host, hot-row and VRAM-fallback test on SM89; compare against CPU dequant and validate token-row identity |
-| W8A8 head | `tests/kernels/i8_gemm_epilogue_test.cpp` | T=1,5,8 short-window path plus larger TMA GEMM/epilogue/split-K/stream-K cases | Add an Ada-only DP4A object/dispatch test for T=1,2,5,8 and assert T>8 never calls TMA; explicitly test chunked fallback or mark >8 unsupported/deferred |
+| W8A8 head | `tests/kernels/i8_gemm_epilogue_test.cpp`; `src/models/qwen4exp/decode/native_head.cpp`; `src/models/qwen4exp/decode/verify/record_head.cpp` | NativeHead wrapper passes T=1; verifier passes actual T; DP4A GEMV accepts through T=8, T>8 currently selects TMA | Add Ada-only DP4A object/dispatch tests for NativeHead T=1 and verifier T=1,2,5,8; assert verifier T=9 rejects or chunks and never calls TMA |
 | Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
 
 ### HC FP8 reference-test contract
