@@ -150,9 +150,10 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 | Format | Present in A3B pack | Existing source path | SM89 disposition | First-port requirement |
 |---|---:|---|---|---|
 | NVFP4 routed experts | Yes | Prefill MMQ; decode grouped native kernels; CPU AVX2/AVX-512 | **Feasible with dispatch work; physical GPU validation pending** | Keep pack bytes; MMQ for prefill; gate direct FP4; validate decode and CPU tier |
-| INT8 dense rows | Yes | `kNativeI8Row` + Dense-SK Q8_1/DP4A | **Source-confirmed Ada candidate**; projection dispatch pending | Enumerate all A3B projection widths/alignment and prove no Dense-TC fallthrough |
+| INT8 dense rows — decode | Yes | `kNativeI8Row` + Dense-SK Q8_1/DP4A for eligible K=2048/4096 | **Source-confirmed Ada candidate**; physical parity pending | Enumerate all A3B decode projections; shared-expert K=512 is outside that predicate |
+| INT8 dense rows — prompt | Yes | `dense_proj()` → `Gemm::i8_multi()` → `gemm_segmented()`; DP4A at T<=8, TMA GEMM above 8 | **Confirmed SM89 build/dispatch gap** | Extract Ada DP4A and provide a no-TMA long-chunk path; PH1-18 |
 | INT8 output head (`head_i8`) | Yes | W8A8: T<=8 DP4A GEMV; T>8 TMA GEMM | **Short-window Ada arithmetic candidate; build split is a blocker** | Build GEMV-only code for SM89; protect TMA GEMM; define T>8 policy |
-| FP8 HC rows | Yes | FP8/HC kernels; selected TMA schedules | **Arithmetic supported; schedule-specific fallback pending** | Keep E4M3 + scale representation; provide non-TMA execution |
+| FP8 HC rows — prompt/decode | Yes | Prompt: `hc_read_f8` and `gr_up_mix_f8` per-tensor/CTA candidates, but down uses `fp8_a8_gemm_f32` TMA/block-scale. Decode: `hc_fp8_mix_read` block-scaled MXFP8 | **Confirmed prompt down and decode mix gaps; read/up candidates exist** | Keep E4M3 + scale representation; add per-tensor Ada down and decode paths; PH1-04 |
 | IQ4_NL PLE | Yes | `PleReader` Direct/RAM table + host `gather_rows` + FP32 staging + async H2D + ordinary PLE GPU ops | **Source-confirmed Ada candidate**; I/O/staging pending | Verify active A3B 128-wide row from metadata, Direct/RAM equality, event order and PLE state parity |
 | Q8_0 embedding | Yes | `NativeEmbed` mapped-host table + `iq_embed_rows` ordinary CUDA dequant | **Source-confirmed Ada candidate**; mapping/PCIe pending | Validate pinned host/device alias, hot rows, VRAM fallback and row identity |
 | BF16 control/projection tensors | Yes | Existing BF16/FP16 kernels | **Likely feasible at arithmetic level** | Audit cluster/TMA wrappers and fallback |
@@ -185,3 +186,18 @@ The first implementation must preserve these invariants:
 ## 7. Evidence boundary
 
 All source locators in this report refer to `03e897d4d5534075733607eddce2e04832d4c213`. Model documentation and source establish stored formats and candidate paths, not successful SM89 execution. No C/C++/CUDA source, CMake, workflow, model artifact or runtime setting was changed. No configure, build, test, benchmark, sanitizer or inference command was run.
+
+
+### F05-12 — Standard A3B prompt dense INT8 requires a separate Ada target
+
+- **Status:** CONFIRMED from pack metadata, prompt call graph and build target.
+- **Sources:** `docs/model-file/qwen4-35b-a3b.md:1-48`; `src/models/qwen4exp/prefill/projection.cpp:31-63`; `src/models/qwen4exp/prefill/gemm.cu:528-543`; `src/prefill/i8_gemm.cu:108-121,185-197,315-332,651-689`; root `CMakeLists.txt:2518-2523`.
+- **Observed:** standard A3B prompt dense projections use an INT8 plane and `Gemm::i8_multi`; T<=8 chooses DP4A GEMV, while T>8 selects TMA GEMM. The entire object belongs to the Blackwell A-variant target.
+- **Implication:** add a separately built Ada short-window DP4A implementation and a no-TMA long-prompt strategy. Keep prompt/decode INT8 requirements separate; Dense-SK is not a universal prompt replacement.
+
+### F05-13 — Standard A3B prompt HC FP8 retains read/up candidates but needs an Ada down GEMM
+
+- **Status:** CONFIRMED from the A3B prefill call path.
+- **Sources:** `src/models/qwen4exp/prefill/layer.cpp:48-125`; `src/models/qwen4exp/prefill/kernels_body.inc:402-424,1069-1094`; `src/kernels/cuda/fp8_gemm.cu:110-178`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`.
+- **Observed:** `hc_read_f8` and `gr_up_mix_f8` use ordinary CTA/per-tensor E4M3 candidates. The down product enters `fp8_a8_gemm_f32` and its A-variant TMA/block-scaled library.
+- **Implication:** preserve read/up source candidates; introduce the missing Ada down product independently from the decode `hc_fp8_mix_read` replacement.
