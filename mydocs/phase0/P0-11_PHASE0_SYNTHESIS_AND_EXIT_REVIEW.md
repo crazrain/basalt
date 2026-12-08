@@ -15,6 +15,8 @@ The first usable target is deliberately narrow:
 - Standard Qwen4-A3B Basalt pack; retain native NVFP4 routed-expert storage and scale tails.
 - Prefill NVFP4 via MMQ (Q8_1 activations and INT8 Tensor Core).
 - Decode NVFP4 via the source-confirmed A3B generic grouped route (Q8_1 + DP4A) on the 2048×512 expert geometry.
+- A3B `head_i8` output head via an Ada-built DP4A GEMV for ordinary T=1 decode; the current Blackwell TMA GEMM path must be split from that target.
+- PLE IQ4_NL via the traced host row-gather/FP32 staging/async-H2D path, and Q8_0 embeddings via mapped-host row lookup with reported VRAM hot rows or fallback.
 - FP16 KV correctness baseline, then INT8 KV. Treat QSA mode 0 (fully resident) and mode 1 (pinned-host streaming) as separate configurations; no claim that the 1M K/V floor fits the RTX 4090.
 - Bounded expert VRAM residency with explicit CPU-tier reporting; PLE storage mode measured separately.
 - MTP/DFlash2, vision/video, peer-GPU, long-context stretch and dedicated Blackwell FP4 acceleration are separate gates.
@@ -135,6 +137,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
 | QSA/GDN/KV prefill/decode state lifecycle, including the prompt GDN mbarrier sequence | OPEN — P0-06 IN_PROGRESS |
 | A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
+| A3B PLE/embedding/head loader and W8A8 Ada target split | OPEN — P0-05/P0-09 IN_PROGRESS; PH1-13 defined |
 | Memory ownership, copy completion and capacity model, including QSA KV floors and pinned streaming | OPEN — P0-08 IN_PROGRESS |
 | Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
 | Reproducible CPU/SM89/SM120/SM121 validation plan | OPEN — P0-10 IN_PROGRESS |
