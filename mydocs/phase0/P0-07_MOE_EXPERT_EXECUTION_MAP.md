@@ -46,21 +46,43 @@ Decode is not the same execution path as prompt MMQ.
 
 `src/models/qwen4exp/kernels/dec_moe_host.cuh:242-282` checks whether the format pair, gate/up split path, width and grouped kernels are supported. The predicate is principally format/geometry/feature-configuration based; no independent compute-capability guard is visible in the inspected function.
 
-### 3.2 Decode launch mode
+### 3.2 Qwen4-A3B decode/verify call path
 
-`dec_moe_vram` has three relevant branches:
+The A3B route can be followed beyond the template table:
 
-| `kind` value | Observed route | SM89 rule |
+1. `Verifier::dm_init` checks each native expert layer with `dec_moe_layer_ok`. For local CUDA0 execution, `dec_moe_formats_ok` requires a registered pair, split gate/up and down format, and `native_expert_supported(gu_type, d_type, n_embd, n_ff)`.
+2. NVFP4 is type 40 in the format tables. `DM_PAIRS` contains `(40,40)`; `Fmt<40>` has `qk=64`; `is_iq(40)` is true. A3B's `2048 × 512` geometry satisfies the support predicate's block and 256-value alignment requirements.
+3. `DecMoe::vram` is initialized to `-1` in `expert_resources.cpp`. The field comment identifies it as the `dec_moe_vram` launch kind; `record_moe.cpp` calls `dec_moe_vram` only when it is non-negative.
+4. The fused `dec_moe_glue` path is not eligible for A3B: `dec_moe_glue_ok` requires `n_ff == 640`, while the A3B routed expert width is 512.
+5. Consequently, under the current `vram == -1` default and A3B geometry, `record_moe.cpp` takes `native_expert_grouped` for the local GPU share.
+6. The generic CUDA grouped path has an explicit NVFP4 `Fmt<40>`. Its `vec_dot_nvfp4_q8_1` routine unpacks NVFP4 values and uses `ggml_cuda_dp4a` integer dot products; the gate/up and down kernels apply the FP32 expert scale tail. The 2048-wide NVFP4 gate/up path selects `native_gu_multi_kernel<40, false, 128>`; the 512-wide down case uses the generic NVFP4 down path.
+
+This is the source-grounded initial A3B decode candidate: **native NVFP4 weights + Q8_1 activations + ordinary grouped CUDA/DP4A kernels**. It is distinct from prefill MMQ even though both paths use integer dot products.
+
+### 3.3 Distinguish the two unrelated `kind` concepts
+
+Do not merge these fields:
+
+| Field | Meaning | Evidence |
 |---|---|---|
-| `kind >= 2` | Gate/up rows via grouped `dm_gu_kernel`, Q8_1 SwiGLU rows, then grouped down kernels | Candidate non-TMA route; audit actual template instructions and runtime use |
-| `kind == 1` | TMA pair kernel; compiled under an SM90+ guard | Must never be selected on SM89 |
-| Other value (normal non-TMA pair route) | `dm_vram_pair_launch(..., false, ...)` | NVFP4 pair is registered, but actual SM89 launch eligibility and resources still need validation |
+| `DecMoe::vram` | Selects a `dec_moe_vram` persistent GPU kernel mode; `-1` means the generic grouped route is selected instead | `expert_plan.hpp:25`; initialized by `expert_resources.cpp:111`; consumed by `record_moe.cpp:124-132` |
+| `DmRing::kind` / `sink_.ext_kind` | Identifies the external work/tier classification consumed by the host expert-pool path for a ring | `batch_execution.cpp:209-211`; `execution.cpp:316-320` |
 
-The host function checks and aborts if `kind == 1` reaches a build without the TMA implementation. This is an explicit failure, not an Ada fallback. A robust port must prevent that selection before this function is entered.
+The ring tier value is not the TMA mode. A route report or an external tier value must not be used as evidence that `dec_moe_vram(kind == 1)` was selected.
 
-### 3.3 Required missing trace
+### 3.4 Specialized `dec_moe_vram` modes remain a separate audit
 
-The source inspection has not yet connected every producer of the `kind` argument to device capabilities and A3B model configuration. This is a blocking evidence item. Do not mark decode NVFP4 supported merely because the pair appears in a template table.
+If a future configuration or implementation sets `DecMoe::vram >= 0`, the separate launcher has additional modes:
+
+| `DecMoe::vram` value | Route in `dec_moe_vram` | Treatment |
+|---|---|---|
+| `>= 2` | Grouped gate/up rows, Q8_1 SwiGLU and grouped down | Non-TMA candidate; audit exact instantiated code and resources |
+| `1` | TMA pair kernel guarded for SM90+ | Must never be selected on SM89 |
+| `0` | Non-TMA pair launcher | Format registration alone does not prove A3B geometry/resource support |
+
+In the inspected verification component, `dm_init` explicitly initializes this field to `-1`; no non-negative assignment was found in the traced verify files. Keep the alternate launcher under audit, but do not describe its TMA branch as the current A3B decode route.
+
+## 4. CPU and non-resident execution
 
 ## 4. CPU and non-resident execution
 
