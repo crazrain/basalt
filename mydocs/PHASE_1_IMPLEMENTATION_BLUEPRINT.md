@@ -49,6 +49,7 @@ Tasks:
 - Add an SM89 primary selection without relying on `PEER_ADA`.
 - Keep `BASALT_CUDA_ARCH_A` scoped to Blackwell specialized `120a/121a` targets; do not synthesize an Ada “A” target.
 - Classify every CUDA target as common SM89/SM120/SM121, SM89-only, or Blackwell-specialized.
+- Guard or isolate unconditional `__cluster_dims__`/DSM definitions found in primary-inherited targets (`dense_ops.cu`, `hc8_gr.cu`) even when a model path does not dispatch to them.
 - Preserve the current single-architecture policy unless a separately reviewed multi-architecture need exists.
 - Ensure generated code is present for every mandatory runtime path in the selected build.
 
@@ -221,6 +222,7 @@ Actual kernel tasks may be developed in small independent commits, but acceptanc
 | 24 GB VRAM budget is exceeded | High | model pack and memory-tier design | Bounded cache, per-category VRAM telemetry |
 | PLE storage I/O dominates prompt time | Medium | A3B IQ4_NL PLE path | Measure direct vs RAM mode independently |
 | A3B and Flash-Next shape evidence is conflated | High | `kA3b` vs `kFlash` | Separate acceptance manifests |
+| Unconditional Cluster/DSM kernels block SM89 common target compilation | Critical | `dense_ops.cu` and `hc8_gr.cu` contain `__cluster_dims__`/DSM bodies without visible SM90 guards | Isolate/guard device code while retaining Blackwell target |
 | Blackwell regression during CMake refactor | Critical | Existing SM120/SM121 specialized targets | Immutable regression matrix and target audit |
 
 ## 7. Definition of first usable SM89 release
