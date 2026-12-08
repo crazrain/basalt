@@ -264,7 +264,7 @@ This section is tied to source baseline `03e897d4d5534075733607eddce2e04832d4c21
 - **P0 / required:** load the standard Qwen4-35B-A3B pack with NVFP4 routed experts, preserve native expert blobs and the FP32 tail `{s_gate, s_up, s_down, 0}`, and provide working prefill/decode/CPU-tier execution.
 - **P0 / prefill:** use the existing NVFP4 MMQ path on SM89. MMQ uses Q8_1 activations and INT8 Tensor Core products; `mmq_common.cuh` explicitly has an SM89 compile path.
 - **P0 / dispatch fix:** the current `experts.hpp` predicate can set `fp4_l` for a native NVFP4 layer once `T >= FP4_MIN_TOKENS`, without a visible architecture check. SM89 must force `fp4_l=false` regardless of token count.
-- **P0 / decode:** verify the separate decode NVFP4 path and ensure no SM89 caller selects `kind == 1`, the SM90+ TMA route. `DM_PAIRS` includes the NVFP4/NVFP4 pair, but the `kind` producer and actual A3B launch path still require tracing.
+- **P0 / decode:** use the source-confirmed A3B generic `native_expert_grouped` route: `DecMoe::vram` starts at `-1`; `record_moe.cpp` calls `native_expert_grouped` for that mode; the A3B 2048×512 geometry does not meet `dec_moe_glue_ok`'s 640-wide requirement. `Fmt<40>` uses Q8_1 + DP4A and applies the expert scale tail. The alternate `dec_moe_vram` TMA mode remains guarded work if a non-negative mode becomes reachable.
 - **P2 / deferred:** dedicated native block-scaled FP4 MMA and its W4A4 prefill path. It is not required to establish initial NVFP4 format compatibility on SM89.
 
 ### Exact source evidence
@@ -278,16 +278,19 @@ This section is tied to source baseline `03e897d4d5534075733607eddce2e04832d4c21
 | Current direct FP4 selector | `src/models/qwen4exp/prefill/experts.hpp:96-107` | Selects direct FP4 for native NVFP4 once token threshold is reached; no visible device-capability term |
 | Direct FP4 instruction | `src/prefill/moe_fp4.cu:53-61` | Uses `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X...`, unavailable on SM89 |
 | Native MMQ expert gather | `src/models/qwen4exp/prefill/expert_mmq.cpp:16-20,38-50,56-63` | MMQ path gathers native expert matrices and the FP32 scale tail |
-| Decode NVFP4 pair | `src/models/qwen4exp/kernels/dec_moe.cuh:1048-1056` | NVFP4 gate/up and down are included in the decode pair table |
-| Decode TMA selector | `src/models/qwen4exp/kernels/dec_moe_host.cuh:407-430` | `kind == 1` selects TMA; other branch uses the non-TMA pair launcher |
+| Decode NVFP4 pair | `src/models/qwen4exp/kernels/dec_moe.cuh:1048-1056`; `src/models/qwen4exp/kernels/dec_moe_host.cuh:242-282` | `(40,40)` is registered and A3B geometry is accepted by the local native format predicate |
+| Default decode launcher | `src/models/qwen4exp/decode/verify/expert_resources.cpp:68-80,111`; `src/models/qwen4exp/decode/verify/record_moe.cpp:124-132` | `DecMoe::vram=-1` selects `native_expert_grouped`; A3B width 512 does not meet the 640-wide glue predicate |
+| Generic NVFP4 arithmetic | `src/kernels/cuda/iq_kernels.cu:623-647,742-760,1442-1457,1730-1734,2365,3297-3311,3610-3628,3750-3868` | `Fmt<40>` computes NVFP4 × Q8_1 with DP4A and applies FP32 expert scales; A3B 2048-wide gate/up specialization exists |
+| Alternate TMA launcher | `src/models/qwen4exp/kernels/dec_moe_host.cuh:366-430` | Separate `dec_moe_vram` mode; `kind==1` is TMA, not the current `DecMoe::vram=-1` A3B grouped route |
+| Decode mode vs residency tier | `src/models/qwen4exp/decode/verify/expert_plan.hpp:25`; `src/models/qwen4exp/decode/verify/batch_execution.cpp:209-211`; `src/models/qwen4exp/decode/verify/execution.cpp:316-320` | `DecMoe::vram` is kernel mode; `DmRing::kind` / `sink_.ext_kind` is external host-tier classification |
 | CPU NVFP4 fallback | `src/kernels/cpu/native_expert.cpp:465-474,520-525` | AVX-512 and AVX2 multi-token NVFP4 gate/up/down kernels exist |
 
 ### Required follow-up
 
-1. Trace the A3B decode `kind` producer to its device and format eligibility checks.
-2. Confirm NVFP4 non-TMA decode kernel resource/architecture safety at A3B widths.
+1. Trace every writer/initializer of `DecMoe::vram`; retain `-1` generic grouped path for A3B and capability-gate any non-negative alternate mode.
+2. Verify the exact 2048×512 `Fmt<40>` translation units compile for SM89, including TU-level specializations from `nvfp4_grouped_mma.cuh`.
 3. Add a capability gate before the prefill direct FP4 selector.
-4. Prove the NVFP4 scale tail is preserved through VRAM, pinned host and CPU paths.
-5. Measure quality and performance for MMQ Q8_1 prefill and the selected decode path against the same standard A3B pack.
+4. Prove the NVFP4 scale tail is preserved through MMQ gather, GPU VRAM, pinned host and CPU paths.
+5. Measure quality and performance for MMQ Q8_1 prefill and grouped DP4A decode against the same standard A3B pack.
 
 This decision **does not** claim that all NVFP4 paths are already SM89-compatible. It means the data format is in scope, the prefill MMQ route is the first Ada candidate, the direct Blackwell FP4 optimization is deferred, and decode remains an explicit verification item.
