@@ -143,7 +143,7 @@ Tasks:
 
 ### PH1-07 — Single-GPU text serving
 
-**Inputs:** PH1-01 through PH1-06.  
+**Inputs:** PH1-01 through PH1-06 and PH1-13.  
 **Configuration:** one RTX 4090, one serving slot, no peer GPU, text-only, no speculative drafter.
 
 Tasks:
