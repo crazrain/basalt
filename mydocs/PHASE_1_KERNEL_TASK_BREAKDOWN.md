@@ -40,11 +40,11 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-14 | GDN prompt CTA-local mbarrier init and BF16 path | PH1-01, PH1-02 | P0 | A3B BF16 prompt GDN compiles on SM89; no cluster fence; state parity passes |
 | PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
 | PH1-16 | Isolate unguarded SM90 Cluster/DSM kernel definitions | PH1-01, PH1-02 | P0 | All primary SM89 TUs compile without cluster-only definitions; Blackwell variants remain available |
-| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..16 | P0 | One RTX 4090 / one slot / text-only generation |
-| PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10 | P0 | Reproducible acceptance evidence |
+| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..17 | P0 | One RTX 4090 / one slot / text-only generation |
+| PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10, PH1-17 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
 
-Work items PH1-03 through PH1-09 and PH1-13 through PH1-16 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface; PH1-13 also depends on the PH1-09 head_i8 loader contract. The merge order remains dependency-gated.
+Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface; PH1-13 also depends on the PH1-09 head_i8 loader contract. PH1-17 depends on PH1-09's standard pack and loader contract. The merge order remains dependency-gated.
 
 ---
 
@@ -517,6 +517,48 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-16 may be developed in p
 - Blackwell SM120/SM121 behavior and performance path remain intact.
 
 **Architecture reference:** [NVIDIA CUDA Programming Guide — Thread Block Clusters](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#thread-block-cluster) states compile-time cluster dimensions are a compute capability 9.0+ facility; [Compute Capability Feature Support](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html) lists Thread Block Clusters and Distributed Shared Memory beginning at CC 9.0.
+
+
+### PH1-17 — A3B expert profile, cache budget and memory-tier acceptance
+
+**Priority:** P0 / required before the one-GPU serving milestone  
+**Primary files:**
+- src/models/qwen4exp/cli/options.cpp
+- src/models/qwen4exp/load/qfn_run.cpp
+- src/models/qwen4exp/load/cache_size.cpp
+- src/models/qwen4exp/load/resident_plan.cpp
+- src/models/qwen4exp/load/weights.cpp
+- src/models/qwen4exp/kernels/ngram.cpp
+- include/basalt/models/qwen4exp/kernels/ngram.hpp
+- data/profiles/qwen4exp-40x256.prof
+- tools/package_release.py
+
+**Source facts:**
+- A3B metadata resolves to profile key qwen4exp-40x256; the matching profile exists in data/profiles, and the release packager includes the full tree.
+- Server mode refuses to start without an expert profile. The default path resolves the profile under the install root; --expert-profile can override it.
+- The automatic GPU expert cache uses measured free VRAM less a multi-component reserve and divides by the exact profile-aligned expert slot stride.
+- The resident RAM planner uses container-aware available/pinnable memory, requested headroom and pin tracking, and includes the expert complement, swap spares, file cache, CPU topology and cgroup quota.
+- A3B IQ4_NL PLE rows are 72 bytes at width 128. Default Direct row cache is 1,048,576 rows (72 MiB nominal payload); I/O concurrency default is 256. RAM mode stages the full table rather than only the cache.
+- QSA KV 1M fully resident FP16 K/V alone is 20 GiB; INT8 K/V alone is 10.3125 GiB across 10 A3B QSA layers. This excludes indexer and runtime state.
+
+**Implementation / integration intent:**
+1. Keep data/profiles/qwen4exp-40x256.prof in the release archive. Add a package-level test that checks this path and the profile's A3B geometry.
+2. Verify profile_key() from the actual A3B pack metadata returns qwen4exp-40x256; verify qfn_run resolves the packaged profile without an explicit user-supplied path.
+3. Keep the existing automatic expert cache policy initially. Do not replace it with an invented 24 GB fixed quota. Add startup telemetry for every source formula input and computed slot count.
+4. Verify the expert slot stride used by the profile, cache-size numerator and ExpertCache allocation are identical, including 256-byte padding.
+5. Verify resident_plan uses container-aware available_memory / pinnable_memory, respects resident_headroom, ram_reserve and pin-tracking cost, and accounts for all nonresident expert bytes.
+6. Record the Direct PLE reader's actual A3B row count and cache capacity. Compare Direct vs RAM in independent runs; do not hold both table modes in a single measurement.
+7. Add an A3B KV configuration report for context 8K/32K/128K/262K/1M and FP16/INT8, clearly separating K/V payload floor from indexer/state/scratch/session allocations.
+8. Keep the first acceptance at one slot and conservative context. Add long context only after pinned RAM, VRAM, PCIe and PLE costs are measured.
+
+**Acceptance:**
+- Release archive contains data/profiles/qwen4exp-40x256.prof and startup resolves it for the standard A3B pack.
+- Profile shape validates against 40 layers and 256 experts.
+- One-run report reproduces the cache formula from measured free_vram, reserve components and slot stride.
+- RAM planner output shows available/pinnable RAM and protected headroom; it does not treat the full 96 GB physical total as free.
+- Direct PLE reports 72-byte IQ4_NL rows and its actual row-cache occupancy; RAM PLE reports full table committed/locked bytes.
+- FP16 and INT8 KV reports match the source formulas and add indexer/state/session bytes separately.
+- No “fits on 24 GB” or “fits in 96 GB” claim is made without an actual end-to-end allocation and serving run.
 
 
 ### PH1-10 — One-GPU text serving integration
