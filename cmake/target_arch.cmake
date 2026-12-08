@@ -23,14 +23,23 @@ endif()
 
 set(BASALT_CUDA_CC "")
 foreach(_a IN LISTS CMAKE_CUDA_ARCHITECTURES)
-  string(REGEX REPLACE "[-a].*$" "" _base "${_a}")     # 120-real / 121a are still 120 / 121
-  if(NOT _base MATCHES "^(120|121)$" OR (BASALT_CUDA_CC AND NOT _base STREQUAL BASALT_CUDA_CC))
-    message(FATAL_ERROR "CMAKE_CUDA_ARCHITECTURES is '${CMAKE_CUDA_ARCHITECTURES}': basalt builds for one compute capability, 12.0 or 12.1 (peer-arch kernels are compiled separately)")
+  string(REGEX REPLACE "[-a].*$" "" _base "${_a}")     # 120-real / 121a / 89 are still 120 / 121 / 89
+  if(NOT _base MATCHES "^(120|121|89)$" OR (BASALT_CUDA_CC AND NOT _base STREQUAL BASALT_CUDA_CC))
+    message(FATAL_ERROR "CMAKE_CUDA_ARCHITECTURES is '${CMAKE_CUDA_ARCHITECTURES}': basalt builds for one compute capability, 12.0, 12.1 or 8.9 (peer-arch kernels are compiled separately)")
   endif()
   set(BASALT_CUDA_CC ${_base})
 endforeach()
-# the architecture of the targets that use the FP4 / block-scaled tensor-core instructions
-set(BASALT_CUDA_ARCH_A "${BASALT_CUDA_CC}a-real")
+# 8.9 (Ada) as the main card: the sm_120a tensor-core targets (FP4 / block-scaled MMA, TMA) are not built,
+# and the model's Ada kernel paths (integer MMQ, cp.async staging) stand in for them.
+if(BASALT_CUDA_CC STREQUAL "89")
+  set(BASALT_ADA_MAIN ON)
+else()
+  set(BASALT_ADA_MAIN OFF)
+endif()
+# the architecture of the targets that use the FP4 / block-scaled tensor-core instructions (Blackwell only)
+if(NOT BASALT_ADA_MAIN)
+  set(BASALT_CUDA_ARCH_A "${BASALT_CUDA_CC}a-real")
+endif()
 add_compile_definitions(BASALT_CUDA_CC=${BASALT_CUDA_CC})
 if(BASALT_ARM64)
   include(${CMAKE_CURRENT_LIST_DIR}/arm64.cmake)
