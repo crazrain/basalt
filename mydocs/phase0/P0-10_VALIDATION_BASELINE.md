@@ -183,3 +183,12 @@ Run identical fixtures on Blackwell and Ada implementations. Report max absolute
 - Assert SM89 dispatch chooses split APIs for both ordinary and segmented recurrence.
 - Retain the Blackwell clustered implementation as the reference; do not alter its dispatch while adding Ada.
 
+
+
+### Additional verified gaps: GDN BF16 and QSA union
+
+- **GDN BF16:** the source test `tests/models/qwen4exp/prefill/gdn_chunk_parity.cu` calls `gdn_recurrence` with FP32 QKV/Z. The production A3B prefill path calls `gdn_recurrence_bf16`. Add BF16 test inputs and call the BF16 overload directly; keep the current FP32 test as a separate algorithm regression.
+- **GDN barrier:** after `mbarrier.init.shared::cta` by thread 0, the production kernel uses a cluster-scope fence before `__syncthreads`. Assert that the Ada object contains no cluster-scope fence and that the CTA barrier is sufficient for the CTA-local mbarrier users.
+- **QSA union:** current `qsa_prompt_attn_parity.cpp` does not call `qsa_prompt_attn_union`; add union, split-D and forced-resource-failure tests and prove the live A3B `prefill/qsa.cpp` dispatch.
+- **QSA top-k:** its cluster top-k has a separate compile-time SM90 gate; assert SM89 uses the register/wide CTA fallback and preserves the same block IDs.
+
