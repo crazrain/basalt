@@ -79,7 +79,7 @@ Implement in this order:
 1. Reuse existing ordinary-CTA / SM80+ paths when their exact layout and geometry cover A3B.
 2. Select the existing split GDN recurrence below SM90; verify caller, state ordering and capture behavior.
 3. Route Qwen NVFP4 prefill to MMQ on SM89; block direct block-scaled FP4 selection.
-4. Route NVFP4 decode away from TMA and validate the registered `(NVFP4, NVFP4)` non-TMA pair or grouped path.
+4. Use the A3B 2048×512 generic `native_expert_grouped` NVFP4 decode route (Q8_1 + DP4A); audit all writers of `DecMoe::vram` and guard any alternate `dec_moe_vram` mode against SM89.
 5. Replace Dense TC's SM90-only A3B entrypoints with an Ada-compatible dense-SK/INT8 route where it covers the exact shape; implement missing variants only where no existing path covers it.
 6. Provide non-TMA QSA half-query projection.
 7. Keep the Qwen fused GDN middle-chain disabled on Ada until every unfused stage is proven safe.
@@ -123,8 +123,9 @@ Tasks:
 **Design output:** one-GPU expert tier policy using the 4090's actual VRAM budget.
 
 Tasks:
-- Trace the `kind` producer and ensure Ada cannot select TMA kind.
-- Validate the non-TMA VRAM NVFP4 path at A3B geometry.
+- Preserve the A3B `DecMoe::vram=-1` generic grouped route; audit every writer of this field and capability-gate any non-negative alternate mode.
+- Validate the generic `native_expert_grouped` NVFP4/Q8_1/DP4A path at A3B geometry, including the expert FP32 scale tail.
+- Keep `DmRing::kind` / `sink_.ext_kind` (host-tier classification) distinct from `DecMoe::vram` (GPU kernel mode).
 - Validate CPU AVX2/AVX-512 NVFP4 fallback using the same expert blob/tail.
 - Preserve pinned-host, bus/PCIe and CPU tier lifetimes.
 - Record cache residency, CPU-served rows, copy overlap and evictions.
@@ -199,7 +200,7 @@ Actual kernel tasks may be developed in small independent commits, but acceptanc
 |---|---|---|---|
 | SM89 primary is mistaken for peer Ada | Critical | P0-02 root and GPU-select gates | Independent primary arch lane and runtime predicate |
 | A3B prefill selects native FP4 on SM89 | Critical | `experts.hpp` and `moe_fp4.cu` | Explicit capability gate; route to MMQ |
-| Decode MoE selects TMA | Critical | `dec_moe_host.cuh` kind branch | Trace producer; ban TMA kind on Ada |
+| Decode MoE alternate TMA mode is reached on Ada | Critical | `DecMoe::vram` defaults to -1; A3B `n_ff=512` bypasses 640-wide glue; generic grouped route is selected | Audit all field writers; keep A3B grouped route and reject TMA mode on SM89 |
 | Dense TC/QSA projection enters SM90-only stub | Critical | P0-04 kernel/guard analysis | Public capability dispatch and tested fallback |
 | Fused GDN/HC relies on TMA or Cluster | Critical | P0-04 | Use split/block-local alternatives |
 | CPU fallback masks a broken GPU path | High | Expert tier dispatcher | Report GPU/CPU row share and timing |
@@ -216,7 +217,7 @@ The initial port is usable only when all of the following are true:
 - Qwen4-35B-A3B standard NVFP4 Basalt pack loads without converting routed expert weights.
 - SM89 is selected as a primary GPU by a documented build and runtime path, independently of `PEER_ADA`.
 - Prefill uses the Ada-safe NVFP4 MMQ path.
-- Decode uses a validated non-TMA NVFP4 path or an explicit, measured CPU fallback with no claim of GPU decode success.
+- Decode uses the A3B `native_expert_grouped` NVFP4/Q8_1/DP4A path with parity evidence; CPU fallback remains enabled and its contribution is reported.
 - QSA, GDN, HC, PLE, KV, dense projection, embedding, head and sampling paths needed for text inference are Ada-safe.
 - One-GPU one-slot text serving completes end-to-end.
 - Correctness, sanitizer, accuracy, performance and memory evidence is published.
