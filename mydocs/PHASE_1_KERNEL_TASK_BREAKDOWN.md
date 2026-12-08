@@ -36,7 +36,7 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-07 | NVFP4 decode and expert tiers | PH1-02 | P0 | A3B 2048×512 grouped decode works and tier accounting is correct |
 | PH1-08 | QSA, KV and sequence lifecycle | PH1-02, PH1-03 | P0 | A3B attention and state lifecycle run on Ada-safe paths |
 | PH1-09 | A3B loader, PLE, embedding and head | PH1-01, PH1-02 | P0 | Standard pack loads without expert or HC re-quantization |
-| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..17 | P0 | One RTX 4090 / one slot / text-only generation |
+| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..18 | P0 | One RTX 4090 / one slot / text-only generation |
 | PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10, PH1-17 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
 | PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
@@ -44,8 +44,9 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
 | PH1-16 | Isolate unguarded SM90 Cluster/DSM kernel definitions | PH1-01, PH1-02 | P0 | All primary SM89 TUs compile without cluster-only definitions; Blackwell variants remain available |
 | PH1-17 | A3B profile, cache and memory-tier acceptance | PH1-01, PH1-09 | P0 | Profile packaged, cache/RAM formulas observable, PLE/KV capacity measured |
+| PH1-18 | A3B prompt dense INT8 Ada GEMM and dispatch | PH1-01, PH1-02, PH1-09 | P0 | Standard dense_i8 prompt runs without TMA for all A3B projection shapes |
 
-PH1-13 through PH1-17 were appended after deeper source tracing to preserve the already assigned PH1-01..PH1-12 identifiers. Ticket numbering is therefore not a strict implementation order; the dependency column and Section 5 implementation gate ordering are authoritative. Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in bounded branches only after PH1-01/02 establish a stable build and capability interface. PH1-13 also depends on the PH1-09 head_i8 loader contract; PH1-17 depends on PH1-09's standard pack and loader contract. The merge order remains dependency-gated.
+PH1-13 through PH1-18 were appended after deeper source tracing to preserve the already assigned PH1-01..PH1-12 identifiers. Ticket numbering is therefore not a strict implementation order; the dependency column and Section 5 implementation gate ordering are authoritative. Work items PH1-03 through PH1-09 and PH1-13 through PH1-18 may be developed in bounded branches only after PH1-01/02 establish a stable build and capability interface. PH1-13 also depends on the PH1-09 head_i8 loader contract; PH1-17 depends on PH1-09's standard pack and loader contract; PH1-18 depends on PH1-09's `dense_i8` loader contract. The merge order remains dependency-gated.
 
 ---
 
@@ -168,14 +169,21 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 - `src/models/qwen4exp/kernels/hc_fp8_mix.cu`
 - `src/models/qwen4exp/kernels/gr.cu`
 - `src/models/qwen4exp/kernels/fused_gr.cu`
+- `src/models/qwen4exp/prefill/layer.cpp`
+- `src/models/qwen4exp/prefill/kernels.cu`
+- `src/models/qwen4exp/prefill/kernels_body.inc`
+- `src/kernels/cuda/fp8_gemm.cu`
 - `src/models/qwen4exp/qwen4exp.cmake`
+- root `CMakeLists.txt` (`fp8_tma` target)
 - `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp`
+- `tests/kernels/fp8_a8_gemm_test.cu`
 
 **Source facts:**
 - The standard A3B pack contains E4M3 HC down/up matrices and BF16 row scales in the separate `hc_fp8` section. Loader metadata and section offsets are parsed by `src/core/model_file.cpp`; the A3B loader calls `hc_fp8_place()`.
-- Normal `gr_read()` and A3B `fused_gr` call `hc_fp8_mix_read()` with `T=1`. This avoids the wider-window TMA route.
-- The current stream path nevertheless calls `mma_fp8_e4m3()`, whose inline PTX uses `kind::mxf8f6f4.block_scale`.
-- Ada supports FP8 per-tensor MMA but not FP8 block scaling/MXFP8. PTX has a standard `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32` operation for SM89. The existing code's unit scale `0x7f` is used to obtain the raw E4M3 dot before callers apply FP32 scales.
+- Decode `gr_read()` and A3B `fused_gr` call `hc_fp8_mix_read(T=1)`. This avoids the wider-window TMA route but the stream path still uses block-scaled MXFP8 `mma_fp8_e4m3()`.
+- Prompt `prefill/layer.cpp` selects the `f8` route from `fp8_scales`, then calls `hc_read_f8` → `fp8_a8_gemm_f32` (down product) → `gr_up_mix_f8` (up/mix).
+- A3B `hc_read_f8` is an ordinary CTA candidate and `gr_up_mix_f8` uses standard per-tensor `mma.sync...e4m3.e4m3` plus `cp.async`; preserve these candidates pending SM89 compilation/parity.
+- Prompt down `fp8_a8_gemm_f32` is different: its ordinary wrapper selects the TMA schedule and uses the block-scaled helper `mma_fp8_e4m3`. The limited non-TMA launcher shares this helper, so switching launchers alone is insufficient. The `fp8_tma` target is A-variant-only.
 
 **Implementation intent:**
 1. Keep the A3B `hc_fp8` pack format and loader unchanged.
@@ -186,6 +194,7 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 6. For SM89, force `hc_fp8_mix_read` through a non-TMA Ada implementation for every supported A3B read shape. A3B's present `T=1` wrapper is the first target; do not assume future `T>2` use is safe.
 7. Keep HC fused/mid-chain fusion disabled on Ada until an independent, Ada-safe implementation is proven. The regular A3B HC FP8 path still must work.
 8. Keep HC8 cluster fallback inaccessible on SM89 unless a distinct block-local Ada kernel is supplied.
+9. Preserve A3B prompt `hc_read_f8` and `gr_up_mix_f8` CTA/per-tensor candidates. Replace the prompt down `fp8_a8_gemm_f32` TMA/block-scaled path with per-tensor E4M3 MMA + `cp.async`; retain the Blackwell `fp8_tma` path.
 
 **Test changes:**
 - Keep the current per-token/window bitwise-consistency test; it currently tests T=1..8 self-consistency, not accuracy against a separate reference.
@@ -198,6 +207,7 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 - SM89 disassembly/compiled-code inspection shows no `kind::mxf8f6f4.block_scale` instruction in the selected path.
 - E4M3 scale semantics and accumulation order are documented and tested.
 - A3B text prompt/decode performs HC read on SM89 without a TMA launch.
+- Prompt `hc_read_f8`, `gr_up_mix_f8` and down-product GEMM pass independent real-pack/reference tests; prompt and decode HC are validated separately.
 - Numerical tolerances are chosen from measured baseline/reference, not guessed.
 - SM120/SM121 continues to use its existing optimized path.
 
@@ -481,6 +491,8 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 - `src/models/qwen4exp/kernels/hc8_gr.cu`
 - `src/models/qwen4exp/kernels/hc_fused.cu`
 - `src/models/qwen4exp/kernels/hc_fused_a3b.cu`
+- `src/kernels/cuda/fp8_gemm.cu` (`fp8_tma` A-variant)
+- `src/prefill/i8_gemm.cu` (`prefill_i8` A-variant)
 - root `CMakeLists.txt` and the relevant kernel target properties
 - callers of `gdn_gating_proj()` and HC8 fallback dispatch
 
@@ -505,7 +517,8 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 5. Guard or move the TMA/cluster-fence device implementation in both `hc_fused.cu` and `hc_fused_a3b.cu` out of the SM89 object. Preserve the host API so the existing runtime predicate can reject fused HC cleanly on Ada while Blackwell keeps its current implementation.
 6. Keep the HC8 and fused-HC runtime selectors capability-aware. On SM89, each must either select a real Ada-safe implementation or return a deterministic unsupported/fallback result; neither may call the Blackwell cluster/TMA kernel.
 7. Audit all other tracked production CUDA TUs for unguarded `__cluster_dims__`, `cooperative_groups::this_cluster`, `cluster.sync`, `map_shared_rank`, `barrier.cluster`, TMA bulk/tensor-map instructions and cluster-scope mbarrier fences. Record each occurrence as guarded, architecture-specific target, unused/optional or unresolved.
-8. Preserve target ownership and Blackwell code generation. Do not globally disable these kernels or weaken Blackwell paths to make the Ada build pass.
+8. Keep the TMA-heavy `fp8_tma` and `prefill_i8` libraries as Blackwell A-variant targets. Supply separate Ada targets for the HC FP8 down and prompt dense INT8 operations; do not assign these TMA translation units to SM89 merely because they also contain limited per-tensor or DP4A branches.
+9. Preserve target ownership and Blackwell code generation. Do not globally disable these kernels or weaken Blackwell paths to make the Ada build pass.
 
 **Acceptance:**
 - Every primary SM89 production CUDA TU compiles without unguarded cluster/DSM or TMA-only device instructions in its SM89 device object, including `hc_fused.cu` and its A3B include variant.
@@ -514,6 +527,7 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 - All callers of `gdn_gating_proj()` are classified, and any SM89-required call has a validated fallback.
 - Standard A3B HC FP8 execution cannot fall through to HC8 cluster code on SM89.
 - SM89 compilation excludes the TMA/cluster-fence device code in both fused HC width variants; Blackwell fused implementations remain available.
+- Existing `fp8_tma` and `prefill_i8` TMA objects remain Blackwell-specialized; Ada-only targets provide the replacement per-tensor FP8 and INT8 paths without TMA.
 - A source-level audit table covers all production `__cluster_dims__`/DSM occurrences in the repository baseline.
 - Blackwell SM120/SM121 behavior and performance path remain intact.
 
@@ -561,6 +575,44 @@ PH1-13 through PH1-17 were appended after deeper source tracing to preserve the 
 - FP16 and INT8 KV reports match the source formulas and add indexer/state/session bytes separately.
 - No “fits on 24 GB” or “fits in 96 GB” claim is made without an actual end-to-end allocation and serving run.
 
+
+### PH1-18 — A3B prompt dense INT8 Ada GEMM and dispatch
+
+**Priority:** P0 / mandatory for the standard A3B pack  
+**Primary files:**
+- `docs/model-file/qwen4-35b-a3b.md` (pack contract)
+- `src/models/qwen4exp/load/qfn_run.cpp`
+- `src/models/qwen4exp/prefill/projection.cpp`
+- `src/models/qwen4exp/prefill/shared_expert.cpp`
+- `src/models/qwen4exp/prefill/gemm.cu`
+- `src/prefill/i8_gemm.cu`
+- `include/basalt/prefill/i8_gemm.hpp`
+- root `CMakeLists.txt` (`prefill_i8` target) and `src/models/qwen4exp/qwen4exp.cmake`
+
+**Source facts:**
+- The standard A3B pack's `dense_i8` section is the only copy of every dense layer projection, including attention, GDN, QSA and shared expert. It stores INT8 codes plus one FP32 scale per output row; prompt and decode both read it.
+- `qfn_run.cpp` sees `attn_output.weight` and `ssm_out.weight` in the standard `dense_i8` section and sets `native_dense=false`.
+- Prompt `dense_proj()` calls `Gemm::i8_multi()`; that quantizes activations into the INT8 plane and invokes `prefill::i8::gemm_segmented()`. Shared-expert prefill uses the same path for gate/up and down.
+- `gemm_segmented()` sends T<=8 to `gemv_segmented()` / `gemv_kernel<T>` using `__dp4a`; T>8 selects the tiled TMA INT8 GEMM.
+- Both code paths are in `src/prefill/i8_gemm.cu`. The TMA half uses tensor maps, TMA copies, mbarriers and a cluster-scope fence. The whole `prefill_i8` target is built for the Blackwell A-variant, so the short-window DP4A code is not currently supplied as an SM89 object.
+- Decode Dense-SK is not a prompt replacement: it consumes Q8_1, has K=2048/4096 eligibility, and does not preserve the prompt INT8 plane/epilogue contract. Shared-expert down can have K=512.
+
+**Implementation intent:**
+1. Preserve the standard `dense_i8` pack bytes, activation quantization, per-token activation scale, per-row weight scale and output epilogue semantics.
+2. Extract the existing <=8-token DP4A GEMV and minimum plane/scale helpers into a separately compiled Ada object/target.
+3. Provide a correctness-first long-prompt route by chunking into <=8-token DP4A windows, or add an Ada tiled INT8 Tensor Core implementation using standard `mma.sync.aligned.m16n8k32...s8` and CTA-local `cp.async`. The latter is the expected throughput path; measure before choosing the default.
+4. Preserve multi-segment outputs, split-K exact INT32 accumulation, row mapping where used, and Store/Add/StoreBF16 epilogues.
+5. Enumerate exact A3B projection K/output shapes, including shared-expert down K=512. Do not force every projection through Dense-SK.
+6. Keep the existing Blackwell `prefill_i8` TMA/GEMM object unchanged; SM89 links only the Ada prompt object.
+
+**Acceptance:**
+- Every standard A3B prompt dense projection is served by an SM89-built object, including shared expert.
+- T=1,8,9 and larger prompt chunks run without TMA; T>8 chunks safely or uses the Ada INT8-MMA schedule.
+- The selected Ada object has no tensor-map/TMA/cluster-fence code.
+- Activation and row scales, split-K accumulation, segments and epilogues match the reference within documented tolerance.
+- Tests cover K=512, 2048 and 4096 and actual A3B output-row shapes; include single/multiple output projections.
+- Performance reports separate chunked DP4A fallback from tiled Ada INT8-MMA; no unmeasured speed threshold.
+- Blackwell retains current TMA behavior.
 
 ### PH1-10 — One-GPU text serving integration
 
@@ -623,12 +675,15 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `gpu_main_supported` / `gpu_peer_supported` | PH1-02 | Primary Ada check independent of peer support |
 | `dense_i8.cpp::DenseI8::place` | PH1-03/09 | Retain kNativeI8Row and row-scale semantics |
 | `dense_tc()` / `dense_tc_pair()` → `dense_sk()` | PH1-03 | Use Dense-SK only when exact A3B predicates pass; no SM90 fallback |
-| `mma_fp8_e4m3()` | PH1-04 | Add standard per-tensor E4M3 MMA for SM89 |
+| `mma_fp8_e4m3()` decode helper | PH1-04 | Add standard per-tensor E4M3 MMA for SM89 |
+| `prefill_a3b::hc_read_f8` / `gr_up_mix_f8` | PH1-04 | Preserve ordinary CTA/per-tensor candidates; validate on SM89 |
+| `prefill/layer.cpp::fp8_a8_gemm_f32` | PH1-04 | Replace down-product TMA/block-scaled helper with non-TMA per-tensor E4M3 GEMM |
 | `hc_fp8_mix_read(T=1)` | PH1-04 | Run non-TMA Ada implementation, preserve scale order |
 | `gdn_recurrence_bf16()` / `gdn_chunk_kernel` | PH1-14 | Replace mandatory SM90-only mbarrier-init fence with a validated CTA-local sequence; add BF16 parity |
 | `dec_gdn_rec()` / `dec_gdn_rec_seg()` | PH1-05 | Dispatch to split kernels on SM89 |
 | `dec_gdn_rec_split()` / `dec_gdn_rec_seg_split()` | PH1-05 | Preserve state/norm/event flow across every caller branch |
 | `experts.hpp::fp4_l` | PH1-06 | Force false on SM89; use NVFP4 MMQ |
+| `prefill/projection.cpp::dense_proj` → `Gemm::i8_multi` → `gemm_segmented` | PH1-18 | Replace Blackwell TMA prompt INT8 GEMM with an Ada DP4A/INT8-MMA object |
 | `mmq::Context::run` NVFP4 | PH1-06 | Confirm SM89 object and path selection |
 | `DecMoe::vram=-1` / `native_expert_grouped` | PH1-07 | Keep A3B 2048×512 generic route; inspect alternate writers |
 | `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
@@ -636,7 +691,7 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `qsa_prompt_attn_union` | PH1-15 | A3B prompt caller tries this before per-query fallback; standard FP16 MMA + cp.async | Add dedicated A3B union/split-D parity; current batch-attention parity does not cover this entrypoint |
 | `PleTable::gather_rows` / `Prefill::Run::ple_land` | PH1-09 | Direct SSD/RAM row gather to host FP32 staging then async H2D ping-pong upload | Verify A3B active row width, Direct/RAM equality, event ordering and memory/I/O telemetry |
 | `NativeEmbed::load` / `iq_embed_rows` | PH1-09 | Q8_0 mapped-host alias + hot VRAM rows; ordinary per-token row dequant | Test host registration, row identity and full-VRAM fallback |
-| `src/prefill/i8_gemm.cu::gemv_segmented` / `gemv_kernel<T>` | PH1-13 | DP4A implementation co-located with TMA GEMM in an A-variant-only TU | Extract to an Ada target and give it an Ada-linked T<=8 parity test |
+| `src/prefill/i8_gemm.cu::gemv_segmented` / `gemv_kernel<T>` | PH1-13/18 | Head and prompt DP4A implementation co-located with TMA GEMM in an A-variant-only TU | Extract to an Ada target and give it an Ada-linked T<=8 parity test |
 | `load/token_path.cpp::run_head` → `NativeHead::run` → `w8a8_head` (fixed T=1) | PH1-13 | Confirmed ordinary generation path; wrapper quantizes one row and uses DP4A candidate | Link Ada DP4A object and test actual ordinary single-token output |
 | `Verifier::WindowRecorder::head` → `w8a8_head` (actual T) | PH1-13 | Multi-token verifier passes its actual T; DP4A through T=8, T>8 current TMA GEMM | Test verifier T=1,2,5,8; reject or chunk T>8 on SM89; retain Blackwell TMA GEMM |
 | `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
@@ -659,7 +714,7 @@ A task can be marked complete only if both its code review and its acceptance ev
 
 1. PH1-01: build-target topology.
 2. PH1-02: capability contract and dispatch tests.
-3. PH1-03/04/05: dense, HC FP8 and GDN Ada kernel paths.
+3. PH1-03/04/05/18: decode Dense-SK, prompt/decode HC FP8, GDN and prompt dense INT8 Ada paths.
 4. PH1-06/07: NVFP4 prefill/decode.
 5. PH1-08/09: QSA/KV, PLE/embedding and pack loaders.
 6. PH1-13: A3B W8A8 head DP4A split and verifier-window policy.
