@@ -290,6 +290,7 @@ __device__ __forceinline__ void mbar_init(uint64_t* b, unsigned count) {
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(smem_addr(b)), "r"(count) : "memory");
 }
 __device__ __forceinline__ void mbar_wait(uint64_t* b, unsigned parity) {
+#if BASALT_CUDA_CC >= 900
     asm volatile("{\n"
                  ".reg .pred done;\n"
                  "wait_%=:\n"
@@ -298,12 +299,29 @@ __device__ __forceinline__ void mbar_wait(uint64_t* b, unsigned parity) {
                  "}" ::"r"(smem_addr(b)),
                  "r"(parity)
                  : "memory");
+#else
+    // try_wait.parity is sm_90 for ptxas: below it the same spin on test_wait.parity (sm_80)
+    asm volatile("{\n"
+                 ".reg .pred done;\n"
+                 "wait_%=:\n"
+                 "mbarrier.test_wait.parity.shared::cta.b64 done, [%0], %1;\n"
+                 "@!done bra wait_%=;\n"
+                 "}" ::"r"(smem_addr(b)),
+                 "r"(parity)
+                 : "memory");
+#endif
 }
 __device__ __forceinline__ void mbar_arrive(uint64_t* b) {
     asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" ::"r"(smem_addr(b)) : "memory");
 }
 __device__ __forceinline__ void mbar_arrive_cp_async(uint64_t* b) {
+#if BASALT_CUDA_CC >= 900
     asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];" ::"r"(smem_addr(b)) : "memory");
+#else
+    // cp.async.mbarrier.arrive is sm_90: below it the thread waits for its own copies and arrives by hand
+    asm volatile("cp.async.wait_group 0;" ::: "memory");
+    mbar_arrive(b);
+#endif
 }
 __device__ __forceinline__ unsigned movmatrix_t(unsigned pair) {
     unsigned v;
@@ -488,7 +506,10 @@ __global__ void __launch_bounds__((DV / 8 + 1) * 32) gdn_chunk_kernel(float* __r
             mbar_init(&sm.full[i], 32);   // the producer's cp.async arrivals
             mbar_init(&sm.empty[i], NC);
         }
+#if BASALT_CUDA_CC >= 900
         asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#endif
+        // below sm_90 the fence does not exist: the inits are this CTA's, and the syncthreads publishes them
     }
     __syncthreads();
     if (warp == NC) produce<In, HV, DV>(sm, qkv, qk, ctl, head, vstart, chunks, T, lane);
