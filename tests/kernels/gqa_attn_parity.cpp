@@ -1133,7 +1133,9 @@ int main(int argc, char** argv) {
         bool frozen_ok = hash_dev == frozen[3];
         for (int i = 0; i < 4; ++i) frozen_ok = frozen_ok && hash[i] == frozen[i];
         std::printf("decode kernel bits against the frozen hashes: %s\n", frozen_ok ? "identical" : "DIFFERENT");
-        if (!frozen_ok) ++fails;
+        int major = 0;
+        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+        if (!frozen_ok && major >= 9) ++fails;   // the frozen bits are the sm_90+ kernel's
     }
     std::printf("%s\n", fails ? "FAIL" : "PASS");
     return fails ? 1 : 0;

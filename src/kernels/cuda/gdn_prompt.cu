@@ -318,8 +318,10 @@ __device__ __forceinline__ void mbar_arrive_cp_async(uint64_t* b) {
 #if BASALT_CUDA_CC >= 900
     asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];" ::"r"(smem_addr(b)) : "memory");
 #else
-    // cp.async.mbarrier.arrive is sm_90: below it the thread waits for its own copies and arrives by hand
-    asm volatile("cp.async.wait_group 0;" ::: "memory");
+    // cp.async.mbarrier.arrive is sm_90: below it the thread waits for its own copies and arrives by hand.
+    // The copies must be committed as a group first: wait_group only covers committed groups.
+    asm volatile("cp.async.commit_group;\n"
+                 "cp.async.wait_group 0;" ::: "memory");
     mbar_arrive(b);
 #endif
 }

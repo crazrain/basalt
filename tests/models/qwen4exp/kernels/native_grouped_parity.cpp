@@ -802,10 +802,13 @@ int main(int argc, char** argv) {
     for (int gu : {22, 18, 23}) check(gu, 6, 2560, 640, s, rng);        // Q5_0 down at a model's shape
     for (int dt : {10, 11, 18, 22, 16, 17, 19}) check(19, dt, 5120, 2304, s, rng);   // 5120 x 2304 experts: IQ1_S gate/up, K-quant / i-quant down
     for (int gu : {16, 17, 18, 21, 22, 42}) check(gu, 10, 5120, 2304, s, rng);   // the gate/up pair kernel at 5120-value rows
-    check(40, 40, 512, 256, s, rng);                                    // NVFP4: its own pair, with the scale tail
+    int major = 0;
+    cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+    const bool wide_fmts = major >= 9;   // the NVFP4 / MXFP8 grouped products are the sm_120a kernels
+    if (wide_fmts) check(40, 40, 512, 256, s, rng);                        // NVFP4: its own pair, with the scale tail
     check(21, 20, 2560, 640, s, rng);                                   // a model's shapes
-    check(40, 40, 2560, 640, s, rng);
-    for (const int ty : {40, 46})   // NVFP4's (down) and MXFP8's own order at Inkling's shape
+    if (wide_fmts) check(40, 40, 2560, 640, s, rng);
+    for (const int ty : (wide_fmts ? std::vector<int>{40, 46} : std::vector<int>{}))   // NVFP4's (down) and MXFP8's own order at Inkling's shape
         for (const int t : {1, 3, 64}) check_invariant(ty, 2304, 1152, t, s, rng);
     check(21, 23, 2560, 768, s, rng);
     check(18, 20, 2560, 640, s, rng);
