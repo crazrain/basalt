@@ -111,15 +111,15 @@ The shared expert is part of every A3B MoE layer, but it is **not** another rout
 
 - **Caller:** src/models/qwen4exp/decode/layer.cpp:338-365, function moe_shared().
 - The loader removes GGUF source tensors for projections represented by dense_i8 (model.cpp:86-102), then dense_i8.cpp:11-49 loads INT8 codes/FP32 row scales and registers the projection as kNativeI8Row.
-- shared_expert.cu:205-303 uses native_mmvq() for native gate/up and the swiglu_down() helper for down. The helper selects native_i8row_swiglu_down() when native_i8row_swiglu_down_supported(K=512,T=1) passes (line 109); otherwise it quantizes the SwiGLU intermediate to Q8_1 and calls native_mmvq() with the same kNativeI8Row down weights (lines 113-114).
-- **SM89 requirement:** validate both the I8Row SwiGLU-down predicate and its Q8_1/native-MMVQ fallback. This standard-pack path is not Dense-SK and not a GGUF legacy-format fallback.
+- shared_expert.cu:205-303 uses native_mmvq() for native gate/up and the swiglu_down() helper for down. native_i8row_swiglu_down_supported() requires 1<=ncols<=3, n_in divisible by 512 and <=8192, and 16-byte-aligned weights (native_mmvq.cu:2943-2945). For A3B K=512 and 256-byte-aligned dense_i8 placement, T=1..3 satisfies this fast-path predicate. For T>3, the helper quantizes the SwiGLU intermediate to Q8_1 and calls native_mmvq() with the same kNativeI8Row down weights (shared_expert.cu:113-114).
+- **SM89 requirement:** validate I8Row SwiGLU-down for T=1..3 and its Q8_1/native-MMVQ fallback for wider verify windows. This standard-pack path is not Dense-SK and not a GGUF legacy-format fallback.
 
 ### 5.3 Multi-token verify shared expert
 
 - **Caller:** src/models/qwen4exp/decode/verify/record_layer.cpp:467-489.
 - For the standard dense_i8 pack, shared_expert_multi() and shared_expert_multi_rows() receive kNativeI8Row gate/up/down weights.
 - shared_expert.cu:142-147 and 179-185 selects native_i8row_mmvq_multi() for gate/up when both are I8Row. The down helper uses native_i8row_swiglu_down() when its shape/window predicate passes, otherwise Q8_1 quantization plus native_mmvq().
-- **SM89 requirement:** validate ordinary multi-token and multi-row paths, including row ordering, launch limits, pointer alignment and scale application.
+- **SM89 requirement:** validate T=1..3 fast down path and T=4..320 Q8_1/native-MMVQ fallback, including multi-row stream variants, row ordering, 320-row chunking, pointer alignment and scale application.
 
 ### 5.4 Keep three expert families separate
 
@@ -128,8 +128,8 @@ The shared expert is part of every A3B MoE layer, but it is **not** another rout
 | Routed experts, prompt | NVFP4, A3B 2048×512 | Q8_1 + INT8 MMQ; direct FP4 path may be selected today | Force MMQ on SM89; preserve NVFP4 tail |
 | Routed experts, decode/verify | NVFP4, A3B 2048×512 | native_expert_grouped, Q8_1 + DP4A | Validate grouped kernels and DecMoe::vram=-1 dispatch |
 | Shared expert, prompt | dense_i8 / kNativeI8Row; gate/up K=2048→512, down K=512→2048 | dense_proj → Gemm::i8_multi | PH1-18 Ada prompt INT8 path must cover K=512 |
-| Shared expert, single-token decode | dense_i8 / kNativeI8Row; Shape.ff=512 | shared_expert → native_mmvq gate/up + I8Row SwiGLU down or Q8_1 MMQ fallback | Validate I8Row down predicate and fallback on SM89 |
-| Shared expert, multi-token verify | dense_i8 / kNativeI8Row; Shape.ff=512 | shared_expert_multi / _rows → I8Row gate/up and I8Row SwiGLU down/Q8_1 MMQ fallback | Validate row/multi-token windows and scale order on SM89 |
+| Shared expert, single-token decode | dense_i8 / kNativeI8Row; Shape.ff=512 | shared_expert → native_mmvq gate/up + I8Row SwiGLU down (T=1 fast path) | Validate K=512 predicate and Q8_1 MMQ fallback on SM89 |
+| Shared expert, multi-token verify | dense_i8 / kNativeI8Row; Shape.ff=512 | shared_expert_multi / _rows → I8Row gate/up; I8Row SwiGLU down T<=3, Q8_1 MMQ down T>3 | Validate 320-row chunks, row ordering and scales on SM89 |
 
 Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's dense_i8 representation. Do not assume the same fallback or performance path covers prompt, single-token decode and multi-token verify.
 
