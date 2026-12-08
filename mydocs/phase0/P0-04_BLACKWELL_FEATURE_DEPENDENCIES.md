@@ -523,3 +523,26 @@ Official architecture references:
 - **Target ownership:** both source files are in `model_qwen4exp_kernels`, which inherits the primary architecture; only the distinct `model_qwen4exp_hc_fp8_mix` target is explicitly assigned `BASALT_CUDA_ARCH_A` in the model CMake module.
 - **Runtime predicate:** the host `dev_info().ok` check requires `major == 12`, but this is executed at runtime and does not remove unsupported device code from an SM89 compiler pass.
 - **Implication:** the fused HC path is optional for first A3B acceptance but its source-level TMA dependency can still block the primary-inherited CUDA object. Compile-time guard or target-split both width variants. Keep their host dispatch entrypoints stable and let the existing capability predicate reject SM89; do not substitute an unsupported stub that gets called by normal A3B HC.
+
+
+### F04-A3B-08 — Compile-time guard inventory for other SM90+ kernel families
+
+The following families were inspected as counterexamples to the unguarded definitions above. Their device-specialized bodies are excluded or stubbed for targets below SM90; they still require public dispatch validation but are not currently classified as the same source-level compile blocker.
+
+| Source | Compile-time mechanism observed | SM89 interpretation | Remaining runtime obligation |
+|---|---|---|---|
+| `src/models/qwen4exp/kernels/dense_tc.cu` | Dense TC helper bodies and bulk/TMA kernels are inside `#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900`; public kernels use `#elif defined(__CUDA_ARCH__) __trap()` | Device compilation does not include the SM90 TMA body, but selecting the Dense TC wrapper still traps on SM89 | Ensure all required A3B INT8 rows use Dense-SK and no unsupported shape falls through |
+| `src/models/qwen4exp/kernels/dec_moe.cuh` | `DmTmaShared`, `dm_vram_tma_kernel` and its helper path are enclosed by an SM90+ device guard | TMA kernel body is excluded from the SM89 device pass | Keep the A3B `DecMoe::vram=-1` grouped route; prevent selection of the TMA mode |
+| `src/models/qwen4exp/kernels/mid_chain.cu` | Persistent `k_mid` device body is enclosed in `#if __CUDA_ARCH__ >= 900`; host-side support/init gate rejects other devices | SM90 TMA persistent body is excluded on SM89 | Verify the actual A3B unfused path is complete and all dependent stages are safe |
+| `src/kernels/cuda/gdn_window.cu` | `DM_REC_NO_CLUSTERS` is defined below SM90; cluster helper/body and RecK/SegK device definitions are under `#if !DM_REC_NO_CLUSTERS` | Cluster recurrence body is excluded; split recurrence remains | Change the host wrapper dispatch so every required A3B SM89 route selects split kernels |
+| `src/kernels/cuda/sampler.cu` | `AM_CLUSTER` is selected only when `__CUDA_ARCH__ >= 900`; older-target stub is separately guarded | Cluster sampler body is not emitted for SM89 | Confirm wrapper rejects cluster mode and ordinary block sampler remains selected |
+| `src/models/qwen4exp/kernels/qsa_select.cu` | `SEL_CLUSTER` is selected only on SM90+; cluster instruction definitions are in the guarded block | Cluster top-k body is excluded from SM89 | Confirm register/wide CTA fallback preserves the exact A3B selected block IDs |
+
+**Interpretation:** these guards reduce the set of files that need source separation, but do not by themselves make a whole subsystem compatible. A guarded wrapper can still trap, and a host capability predicate can still choose the wrong branch. PH1-02 and the subsystem parity tasks must prove the selected path.
+
+The unguarded/uncertain source-level blockers explicitly carried into PH1-16 are:
+1. Shared `dense_ops.cu:gdn_gating_proj_kernel` — `__cluster_dims__(1,1,8)` and DSM.
+2. Qwen4Exp `hc8_gr.cu:hc8_down_kernel` — `__cluster_dims__(MAX_HC,1,1)` and DSM.
+3. Qwen4Exp `hc_fused.cu` and its `hc_fused_a3b.cu` include variant — TMA bulk/tensor-map operations and cluster-scope mbarrier fence, with runtime major-12 check but no observed SM90+ compile guard.
+
+The inventory is not declared exhaustive until PH1-16's repository-wide scan covers all production CUDA translation units and textual includes.
