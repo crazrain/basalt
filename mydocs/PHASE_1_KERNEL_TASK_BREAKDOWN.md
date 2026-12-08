@@ -132,21 +132,23 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 
 **Source facts:**
 - A3B dense projections are stored as INT8 codes plus FP32 row scales and loaded as `kNativeI8Row`.
-- `DenseI8::place()` checks tensor shape and 128-element dimension alignment.
-- `dense_tc()` / `dense_tc_pair()` already attempt `dense_sk()` when the native INT8-row format and the Dense-SK predicate pass.
-- `dense_sk_supported()` requires input width 2048 or 4096, output rows divisible by 8, valid pointer alignment, and a supported column count. Its A3B 2048-wide arithmetic is Q8_1 × INT8 using DP4A.
+- `DenseI8::place()` requires input/output dimensions divisible by 128; `DenseI8::kAlign`, `codes_bytes()` and `scales_bytes()` align each tensor component to 256 bytes.
+- The A3B loader allocates the dense weight block and Q8_1 activation scratch with `cudaMalloc`.
+- `dense_tc()` / `dense_tc_pair()` select `dense_sk()` before Dense-TC for `kNativeI8Row` when the predicate passes.
+- For A3B input width 2048, the loader's 128-wide output and 256-byte pointer-alignment contract satisfies Dense-SK's output-row and weight-pointer requirements. Verify the ordinary Q8_1 window-column bound at runtime. Dense-SK performs Q8_1 × INT8 DP4A and applies the row FP32 scale.
 
 **Implementation intent:**
 1. Enumerate every A3B dense projection name and actual `(n_in,n_out,ncols)`.
 2. Demonstrate the INT8-row load path and confirm row scale pointer/offset semantics.
 3. Verify actual pointers for weights, second paired weight and Q8_1 activations satisfy alignment.
 4. Make SM89 explicitly select Dense-SK when all predicates pass.
-5. Make a failed Dense-SK predicate select a separately proven Ada fallback or return a deterministic unsupported-shape error; never fall through to SM90-only Dense TC.
+5. Confirm all mandatory A3B projections are supplied by the standard `dense_i8` section. For this pack the loader geometry/alignment contract should make Dense-SK eligible; if a tensor bypasses it or violates a predicate, return a deterministic unsupported-shape error or add a specifically validated Ada alternative. Never fall through to SM90-only Dense TC.
 6. Keep the existing Dense TC path unchanged on SM120/SM121.
 7. Retain pair-kernel optimization only when both matrices independently satisfy the supported type and alignment contracts.
 
 **Acceptance:**
 - Machine-generated or test-logged projection matrix covers QSA, GDN, shared-expert and all other A3B INT8 projections.
+- Every standard A3B `dense_i8` projection enters `dense_sk()` through the existing wrapper; any tensor that does not is explicitly accounted for.
 - Every row reports the selected kernel and why.
 - Tests cover aligned/misaligned pointers, output rows just inside/outside the row multiple, single and paired projections, and column boundaries.
 - SM89 path parity is checked against a reference with max abs/rel and RMS errors.
