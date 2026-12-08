@@ -221,7 +221,7 @@ GLM's `forward.cpp` calls `kda_scan` for multi-token windows and `kda_step` for 
 
 | Subsystem | New finding | Confidence | Remaining dependency |
 |---|---|---|---|
-| Qwen QSA middle projection | SM90-only TMA/mbarrier kernel selected through a predicate with no visible capability check | CONFIRMED | Trace all callers and determine the non-fused projection route |
+| Qwen QSA half-query projection | SM90-only TMA/mbarrier body; caller selects only for `N==2560`, while A3B is `N==2048` | CONFIRMED kernel boundary; **not an A3B runtime blocker** | Keep A3B on regular `dense_proj`; audit the separate `kFlash` 2560-wide call path |
 | Qwen GDN middle-chain | SM90-only persistent fused kernel; init has an unfused fallback gate | CONFIRMED kernel boundary; UNRESOLVED fallback | Trace `hc_fused_supported()`, GDN callsites and all unfused kernels |
 | GLM KDA | Ordinary CTA/shared-memory implementation | LIKELY Ada-friendly | Validate shared dependencies and runtime parity |
 | GLM sparse MLA | Ordinary CTA chunk/merge wrapper over shared MQA chunk | LIKELY Ada-friendly | Inspect instantiated shared MQA kernel implementation and launch limits |
@@ -349,3 +349,50 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 - [ ] Prove A3B T=1 HC FP8 stays on the non-TMA route, and capability-guard any wider TMA route if it can become reachable.
 - [ ] Audit all GDN callers so non-segmented and segmented SM89 paths choose split recurrence kernels.
 - [ ] Verify persistent GDN/HC fusion remains disabled on SM89 and every unfused stage is safe.
+
+
+## 3.16 Qwen4-A3B QSA attention and selection: SM89 fallback already exists
+
+**Status:** source-confirmed candidate path; physical RTX 4090 parity remains pending.  
+**Sources:** `src/models/qwen4exp/prefill/qsa.cpp:138-198`; `src/models/qwen4exp/decode/layer.cpp:1290-1342`; `src/models/qwen4exp/kernels/qsa_select.cu:1207-1245,1330-1415`; `src/models/qwen4exp/kernels/qsa_prompt_attn.cu:28-70`; `src/models/qwen4exp/kernels/qsa_decode_attn.cu:27-70`; `src/models/qwen4exp/kernels/qsa_dec_fused.cu:40-80`; `src/models/qwen4exp/kernels/qsa_prompt_attn_body.inc:1-25,460-490`.
+
+### QSA-01 — A3B Q/K/V projection selection
+
+- The A3B shape is `N=2048`; the special `qsa_qproj_half` path is considered only when the caller's `N==2560` condition passes. A3B uses regular `dense_proj` for Q/K/V.
+- The special half-query kernel is genuinely SM90+ only: its device body is guarded by `__CUDA_ARCH__ >= 900`, uses TMA/mbarrier, and traps in a lower-architecture image. This remains an independent `kFlash` shape risk, not a current A3B call.
+- A3B's regular dense INT8-row projection uses the standard `kNativeI8Row` path and the Dense-SK fallback documented in F04-A3B-01.
+
+### QSA-02 — Block-score arithmetic has an SM89 candidate
+
+- `tc_device_ok()` queries the selected device's compute-capability major and accepts `major >= 8`; it opts in the required shared memory before returning true.
+- The TF32 scorer and BF16 scorer therefore have an SM89-eligible host predicate. If the predicate or shared-memory opt-in fails, the prompt caller falls back through the two-pass / generic score paths; the final generic block scorer remains available.
+- The prompt caller in `prefill/qsa.cpp` tries BF16 scoring first, then two-pass when eligible, then TF32, and finally generic block scores. This is a runtime selection chain, not one hard requirement on Blackwell Tensor Cores.
+
+### QSA-03 — Clustered block top-k is safely optional on SM89
+
+- `qsa_select.cu` compiles the clustered device body only for `__CUDA_ARCH__ >= 900`; older device images define `SEL_CLUSTER=0` and the device body is a trap stub.
+- More importantly, the host `topk_cluster_launch()` checks compute-capability major `>=9` and the selected function's PTX/binary versions before requesting a cluster launch. On SM89 it returns false before launch.
+- `qsa_block_topk()` then selects the ordinary one-CTA reference/register/wide kernels. Thus QSA's cluster selector is not an SM89 port blocker; retain the capability/binary checks and test that the non-cluster branch is taken.
+
+### QSA-04 — Prompt/decode attention arithmetic uses ordinary Ada-capable primitives
+
+- The A3B prompt attention wrapper dispatches to the `q4_moe` body because A3B's query-head count matches that shape. The body uses FP16 `mma.sync.m16n8k16` and `cp.async` staging, not TMA, block-scale MMA or Thread Block Clusters in the inspected path.
+- The A3B decode attention wrapper also dispatches to `q4_moe` based on the query-head geometry. Its inspected body contains no TMA/cluster/block-scale instruction dependency.
+- The fused decode helper reuses the `q4_flash` body for A3B only because the A3B indexer dimension matches Flash-Next's indexer dimension. The compile-time assertion checks that dimension; it does not make the entire A3B and Flash-Next model geometry interchangeable.
+
+### QSA-05 — A3B selection/attention disposition
+
+**Disposition:** do not add a new cluster/top-k or attention kernel to the initial A3B SM89 work list. Keep regular dense projection, TF32/BF16 score selection, non-cluster top-k fallback, and ordinary FP16/async-copy attention. The required acceptance work is:
+1. Prove runtime SM89 selects the non-cluster top-k path.
+2. Compare QSA block IDs, tie-breaking/order, and attention outputs against the same A3B reference.
+3. Validate QSA KV append, selected-block resolve, gather, attention and state lifecycle for FP16 and INT8 KV independently.
+4. Confirm no unexamined include/translation-unit dependency introduces a newer instruction into the selected route.
+
+This is a source-level compatibility assessment, not evidence of RTX 4090 model-level success.
+
+## 3.17 Shared GDN gating-projection kernel: compile risk versus A3B runtime dependency
+
+- **Source:** `src/kernels/cuda/dense_ops.cu:397-506,1050-1073`; exported declaration in `include/basalt/kernels/dense_ops.hpp:50-53`.
+- **Observed:** `gdn_gating_proj_kernel` declares `__cluster_dims__(1,1,GP_S)`, calls cluster synchronization and maps remote shared-memory ranks. Its public wrappers launch it directly without a visible architecture dispatch in those functions.
+- **A3B caller boundary:** the inspected A3B prompt path in `src/models/qwen4exp/prefill/gdn.cpp` uses `gdn_gates()` followed by `gdn_recurrence_bf16()`; decode uses `dec_gdn_gates()` and `dec_gdn_rec*`. No A3B caller to this separate `gdn_gating_proj()` wrapper was located in the traced model call graph.
+- **Classification:** **UNRESOLVED common-TU compile/ownership risk, not a confirmed A3B runtime blocker.** Before SM89 build, verify whether the cluster kernel is emitted/instantiated in the shared `kernels` target and whether an external model calls the wrapper. A3B acceptance must not accidentally route to it. If the translation unit cannot compile the cluster body for SM89, guard/split that implementation while retaining the Blackwell path.
