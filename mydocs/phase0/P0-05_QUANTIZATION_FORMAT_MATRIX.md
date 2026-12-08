@@ -115,15 +115,45 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - **Observed:** `hc_fp8_read` validates metadata, section offsets, code extents, rows/columns and BF16 scale ranges; the A3B loader places the stored copies.
 - **Implication:** keep E4M3 bytes and BF16 row scales. SM89 work changes the compute schedule, not the stored representation.
 
+### F05-10 — A3B IQ4_NL PLE uses host row gather before GPU compute
+
+- **Status:** CONFIRMED source route; Ada arithmetic candidate, physical storage/transfer validation pending.
+- **Sources:** `src/models/qwen4exp/adapter.cpp:50-53`; `include/basalt/program/options.hpp:61-63`; `src/program/generate/adapter.cpp:423-464`; `src/models/qwen4exp/kernels/ngram.cpp:167-245,343-380`; `src/models/qwen4exp/prefill/ple.cpp:21-37,54-83,120-174`.
+- The A3B adapter declares `per_layer_token_embd.weight` as a PLE side table. `--ple-io direct` is the default. Direct mode uses a bounded `PleReader` for source-file row reads; `--ple-io ram` opens a locked RAM copy.
+- The A3B prompt caller calculates the 16 n-gram row IDs on the host, gathers/dequantizes them into FP32 host staging, then uploads those selected rows asynchronously. It ping-pongs two buffers, orders copy completion with events, and prefetches the next chunk. It does not load the entire IQ4_NL table into VRAM.
+- A3B's active width is 2048, so the PLE row width is based on `n_embd/16=128`; shared comments/constants for the separate 2560-wide Flash-Next shape must not be used as A3B table-size evidence.
+- `ple_dev_gather` is a distinct mapped-host RAM alternative; the inspected A3B prompt call path does not establish it as the default route. Keep it separate from the proven host-gather/upload path.
+- PLE GPU projection/post-op kernels use ordinary CUDA operations (BF16 MMVF, native Q8_1/MMVQ or Q8_0 S2 GEMV and pointwise post-ops); no Blackwell-only operation was found in the traced route.
+- **Required proof:** compare exact A3B IQ4_NL row reads and dequantization across Direct and RAM modes; verify host-to-device buffer event ordering, dual-buffer reuse and PLE state/history parity; report SSD bytes/cache statistics, CPU gather time, H2D bytes/time, RAM and pinned-memory peak.
+
+### F05-11 — Q8_0 token embedding uses mapped-host row reads and ordinary CUDA dequantization
+
+- **Status:** CONFIRMED source route; device mapping and PCIe performance pending.
+- **Sources:** `docs/model-file/qwen4-35b-a3b.md:51-52`; `src/models/qwen4exp/decode/native_head.cpp` (`NativeEmbed::load/gather_dev/gather_one`); `src/kernels/cuda/iq_kernels.cu:3572-3586`.
+- The model pack stores `token_embd.weight` as Q8_0. The loader attempts pinned/mapped host memory and a device alias, with optional VRAM hot rows. The `iq_embed_rows` kernel dequantizes the requested rows with ordinary CUDA loads; it has no TMA, cluster or Blackwell-only MMA dependency.
+- If pinned/mapped allocation fails, the loader can fall back to VRAM for the embedding table. This can materially alter the RTX 4090 memory budget and must be visible in acceptance logs.
+- **Required proof:** run exact A3B embedding lookup on SM89 from mapped host and hot-row VRAM paths, exercise allocation failure/fallback handling, verify token-row identity and compare dequantized output against the CPU reference; record page-lock use and PCIe throughput.
+
+### F05-12 — A3B W8A8 output head has a short-window DP4A path and a Blackwell-only wide-window path
+
+- **Status:** CONFIRMED mandatory short-window arithmetic candidate and build/dispatch gap; wide-window SM89 path remains open.
+- **Sources:** `src/models/qwen4exp/decode/native_head.cpp` (`NativeHead::load_i8/run`); `src/models/qwen4exp/kernels/dense_w8a8.cu`; `src/prefill/i8_gemm.cu`; `CMakeLists.txt:2519-2523`; `src/models/qwen4exp/qwen4exp.cmake:4-69`; `tests/kernels/i8_gemm_epilogue_test.cpp`.
+- `head_i8` is part of the standard A3B pack and remains mandatory. The native head quantizes one-token activations to Q8_1 and calls W8A8.
+- `gemm_segmented()` selects `gemv_segmented()` for `T <= 8`; the GEMV path uses `dp4a`. For `T > 8` the current implementation enters the TMA GEMM kernel.
+- The current `prefill_i8` library is explicitly built for `${BASALT_CUDA_ARCH_A}` and linked into Qwen4Exp. Its translation unit also contains `mbarrier`, `fence.mbarrier_init.release.cluster` and TMA operations. Therefore the short-window GEMV source cannot be treated as Ada-ready until it is separated into an SM89-compilable object or the TMA portion is guarded from SM89 code generation.
+- The first one-slot, no-drafter acceptance uses ordinary `T=1` decode. A verifier window above eight tokens still takes the TMA path; it must be explicitly deferred or receive an Ada chunked-DP4A/non-TMA GEMM fallback before wider-window support is claimed.
+- **Required proof:** build and link an Ada-only DP4A head object; verify T=1,2,5,8 dispatch and parity; assert no SM89 caller can enter the TMA GEMM; add a T>8 negative/deferred test or validate the chosen chunked fallback. Keep the 120a/121a TMA path unchanged.
+
 ## 4. Initial format compatibility matrix
 
 | Format | Present in A3B pack | Existing source path | SM89 disposition | First-port requirement |
 |---|---:|---|---|---|
 | NVFP4 routed experts | Yes | Prefill MMQ; decode grouped native kernels; CPU AVX2/AVX-512 | **Feasible with dispatch work; physical GPU validation pending** | Keep pack bytes; MMQ for prefill; gate direct FP4; validate decode and CPU tier |
-| INT8 dense/head rows | Yes | Dense/row-wise and specialized GEMM families | **Hardware arithmetic supported; complete TMA-free schedule not proven** | Trace every A3B call site and provide non-TMA fallback |
+| INT8 dense rows | Yes | `kNativeI8Row` + Dense-SK Q8_1/DP4A | **Source-confirmed Ada candidate**; projection dispatch pending | Enumerate all A3B projection widths/alignment and prove no Dense-TC fallthrough |
+| INT8 output head (`head_i8`) | Yes | W8A8: T<=8 DP4A GEMV; T>8 TMA GEMM | **Short-window Ada arithmetic candidate; build split is a blocker** | Build GEMV-only code for SM89; protect TMA GEMM; define T>8 policy |
 | FP8 HC rows | Yes | FP8/HC kernels; selected TMA schedules | **Arithmetic supported; schedule-specific fallback pending** | Keep E4M3 + scale representation; provide non-TMA execution |
-| IQ4_NL PLE | Yes | GGUF/MMQ/CPU paths | **Likely feasible** | Verify loader, row-reader, device/host movement and PLE numerical identity |
-| Q8_0 embedding | Yes | Existing GGUF/Q8 paths | **Likely feasible** | Verify actual A3B embedding call chain |
+| IQ4_NL PLE | Yes | `PleReader` Direct/RAM table + host `gather_rows` + FP32 staging + async H2D + ordinary PLE GPU ops | **Source-confirmed Ada candidate**; I/O/staging pending | Verify active A3B 128-wide row from metadata, Direct/RAM equality, event order and PLE state parity |
+| Q8_0 embedding | Yes | `NativeEmbed` mapped-host table + `iq_embed_rows` ordinary CUDA dequant | **Source-confirmed Ada candidate**; mapping/PCIe pending | Validate pinned host/device alias, hot rows, VRAM fallback and row identity |
 | BF16 control/projection tensors | Yes | Existing BF16/FP16 kernels | **Likely feasible at arithmetic level** | Audit cluster/TMA wrappers and fallback |
 | Q2_0 MTP experts | Optional drafter | Existing Q2_0/native expert paths | **Defer** | Do not gate plain decode |
 | Vision tensors | Included | Separate vision stack | **Unresolved / separate gate** | No text-only claim may imply image/video support |
@@ -147,7 +177,8 @@ The first implementation must preserve these invariants:
 - Audit all writers of `DecMoe::vram`; prove the A3B default remains `-1` and any alternate non-negative mode is capability-gated.
 - Confirm `DM_PAIRS(40,40)` / `native_expert_grouped` A3B 2048×512 instantiations compile for SM89 and use only Ada-available instructions/resources.
 - Trace CPU expert fallback invocation and confirm it can consume the same NVFP4 blob/tail.
-- Audit dense INT8, HC FP8, head INT8 and PLE IQ4_NL loaders and every A3B call site.
+- Audit dense INT8 and HC FP8 loaders, head_i8 dimensions/row scales, NativeEmbed mapped-host allocation and PLE IQ4_NL row geometry/Direct-RAM call chain.
+- Split/guard the `prefill_i8` TMA translation unit so the A3B `head_i8` DP4A GEMV entrypoint can compile/link for SM89; explicitly decide the T>8 verifier-window policy.
 - Add no source changes in this phase; record concrete implementation units in the Phase 1 blueprint.
 
 ## 7. Evidence boundary
