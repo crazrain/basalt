@@ -1,6 +1,6 @@
 # P0-04 — SM90+ Feature Dependencies and SM89 Alternatives
 
-**Status:** PARTIAL — core Qwen4Exp paths and Ada reference port inspected; remaining model-specific paths and complete runtime dispatch matrix remain  
+**Status:** PARTIAL — Qwen4Exp plus selected DeepSeek, Inkling, ERNIE, GLM, Hy4 and Gemma paths inspected; full runtime/shape matrix remains  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Reference port:** `nixcat-dev/adamant` Ada port commit `043b67fa02b4b8552872b1969aafc7741b6f0898` (2026-11-02)
 
@@ -155,8 +155,10 @@ The same-path Qwen4Exp comparison is especially divergent: 211 common paths, 30 
 | P0 | Qwen Dense TC / GDN mode selects SM90-only kernels without a compute-capability gate | Existing split GDN kernels; Adamant integer-MMA Dense TC | Add explicit Ada dispatch and a non-TMA Dense TC implementation; route GDN through split recurrence where needed |
 | P0 | HC8 fallback is cluster-based after the SM120-only fused HC path rejects the device | Adamant's block-local HC8 implementation | Port/rebuild the local-CTA HC8 algorithm against current Basalt shapes and prove parity |
 | P0 | NVFP4 prompt path is selected without an architecture gate | Existing MMQ integer expert path; Adamant's NVFP4-to-MMQ strategy | Select MMQ on SM89 before allocating/quantizing FP4 scratch; quantify rounding, memory and performance changes |
+| P0 | DeepSeek index-key compression launches a Cluster kernel without a capability branch | Existing per-block key-row and score kernels; split/serial key projection design | Replace the cross-CTA partial exchange with an Ada-safe decomposition and prove index-key parity |
+| P0 | Inkling short INT8 windows can select the 8-CTA fused attention kernel without a Cluster capability check | Existing `decode_prepare` + `attention_decode` multi-kernel route | Force that route on SM89 or add an independent-CTA fused variant; validate 1–3 row windows and FP16/FP8/INT8/NVFP4 cache formats |
 | P1 | FP8 GEMM and HC-FP8 schedules depend on TMA in their normal route | FP8 is supported on SM89; some non-TMA MMA wrappers already exist | Complete non-TMA scheduling and runtime entrypoint selection |
-| P1 | DeepSeek/Inkling/GLM/Qwen attention and indexer code contains cluster/TMA paths | Per-model multi-kernel / split alternatives may exist | Map each actual callsite and fallback before declaring a model SM89-ready |
+| P1 | Remaining Qwen QSA/mid-chain and GLM KDA/sparse-MLA paths need exact guard and format coverage | Existing non-cluster score/attention routes in some subsystems | Finish callsite-by-callsite dispatch review and map each shape/format to an Ada implementation |
 | P1 | Qwen VRAM TMA `kind==1` path lacks a proven Ada selector | Non-TMA decode VRAM kernel family exists | Trace who assigns `DecMoe::vram` and ensure the selected kind cannot request unavailable TMA |
 | P2 | 99 KiB SM89 per-block shared-memory ceiling can invalidate Blackwell tile assumptions | Smaller CTA tiles and more stages/kernels | Audit every opt-in shared-memory request and resource/occupancy calculation |
 
