@@ -118,6 +118,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-12 | High | 24 GB memory fit is unknown | Tiering is source-mapped, not measured | Measure VRAM/RAM/PCIe/SSD and context/slot configuration |
 | R-13 | High | Hosted CI is not a physical SM89 GPU validator | Existing CI primarily covers CPU tests and architecture packaging | Add authorized physical RTX4090 validation and retain SM120/121 regression |
 | R-14 | Medium | Flash-Next and optional features can expand scope | `kFlash` and A3B have distinct model shapes and pack contracts | Keep Flash-Next, drafting, vision/video and long context outside first A3B gate |
+| R-15 | Medium | A3B prompt QSA union path lacks dedicated parity coverage | Existing qsa_prompt_attn_parity covers per-query qsa_prompt_attn_batch, not qsa_prompt_attn_union which the A3B caller tries first | Add union, split-D and forced-resource-fallback parity at A3B geometry before QSA acceptance |
 
 ## 6. Phase 0 exit checklist
 
