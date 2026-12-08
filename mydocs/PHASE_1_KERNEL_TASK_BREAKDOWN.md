@@ -200,29 +200,38 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 
 **Priority:** P0  
 **Primary files:**
+- `src/kernels/cuda/gdn_prompt.cu`
+- `include/basalt/kernels/gdn_prompt.hpp`
+- `src/models/qwen4exp/prefill/gdn.cpp`
 - `src/kernels/cuda/gdn_window.cu`
 - `include/basalt/kernels/gdn_window.hpp`
 - `src/models/qwen4exp/decode/verify/record_gdn.cpp`
+- `tests/models/qwen4exp/prefill/gdn_chunk_parity.cu`
 - `src/models/qwen4exp/decode/layer.cpp`
 - GDN decode/verify tests and state reference helpers
 
 **Source facts:**
+- Prompt GDN is executed by `src/models/qwen4exp/prefill/gdn.cpp:35-52` through `gdn_gates()` and `gdn_recurrence_bf16()`; the production implementation is `src/kernels/cuda/gdn_prompt.cu`.
+- `gdn_chunk_kernel` initializes `ChunkShared::full[]` and `empty[]` using `mbarrier.init.shared::cta`, then emits `fence.mbarrier_init.release.cluster` before a CTA sync (`gdn_prompt.cu:470-498`). PTX ISA 9.5 requires SM90+ for `.op_restrict` and `.cluster`; therefore the mandatory prompt path has a distinct Ada build blocker. The mbarrier objects themselves are CTA-local and their init/wait/arrive operations are available from SM80.
 - Below SM90, `DM_REC_NO_CLUSTERS` excludes cluster-based `rec_kernel` and `rec_seg_kernel` device bodies; split recurrence kernels remain.
 - `dec_gdn_rec()` and `dec_gdn_rec_seg()` still instantiate/dispatch `RecK` and `SegK`.
 - `dec_gdn_rec_split()` and `dec_gdn_rec_seg_split()` exist, but `record_gdn.cpp` uses them only for certain fork or in-place branches.
 - Other paths, including the `gs_split` branch, normal recurrence lambda, `pk_z` and some fused-GDN branches still call the ordinary wrappers.
 
 **Implementation intent:**
-1. Add a clear architecture-aware recurrence selection contract at the GDN wrapper boundary.
-2. For SM89, all non-segmented recurrence work must select `SplitK`; all segmented/batch-verify recurrence must select `rec_split_seg_kernel` path.
+1. Add a clear architecture-aware GDN compatibility contract for both prompt and decode.
+2. For the prompt path, establish whether the cluster-scope mbarrier-init fence can be removed or replaced by a CTA-local ordering sequence. The existing barriers are `shared::cta`; prove the producer/consumer memory ordering before changing it.
+3. For SM89 decode, all non-segmented recurrence work must select `SplitK`; all segmented/batch-verify recurrence must select `rec_split_seg_kernel` path.
 3. Trace every `record_gdn.cpp` branch individually: `gs_split`, `batch_rec_ && batch_gdn_in_place`, normal `rec` lambda, `pk_z`, `gdnf_fork`, and non-fork `gdnf`.
 4. Preserve the existing fork / side-stream event order. If split recurrence separates norm/output, ensure `ra.o`, gates and the follow-up `dec_gdn_rec_norm()` match the original dataflow.
 5. Preserve segmented state offsets, row descriptors, destination offsets and commit semantics.
 6. Do not remove the Blackwell clustered path; keep it selected for supported Blackwell devices.
-7. Verify the unfused GDN middle-chain path separately from recurrence. A safe recurrence kernel does not establish the entire GDN stage is safe.
+7. Verify the unfused GDN middle-chain path separately from prompt and decode recurrence. A safe prompt fence or decode recurrence kernel does not establish the entire GDN stage is safe.
 
 **Acceptance:**
-- Static dispatch tests cover all recurrence call branches for SM89 vs SM120/SM121.
+- Production `gdn_prompt.cu` compiles for SM89 with no `.op_restrict` / `.cluster` fence instruction in the Ada path.
+- Prompt tests cover 1, 15, 16, 17, full 16-token chunks, partial final chunks and recurrent state/history continuity.
+- Static dispatch tests cover all decode recurrence call branches for SM89 vs SM120/SM121.
 - No SM89 call attempts to use `RecK`/`SegK` cluster bodies.
 - Compare recurrent state after each layer/window, not only logits.
 - Test n_tok 1, small multi-token, segmented verify window boundaries, state fork, state commit, and reset/restore.
@@ -407,6 +416,7 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `dense_tc()` / `dense_tc_pair()` → `dense_sk()` | PH1-03 | Use Dense-SK only when exact A3B predicates pass; no SM90 fallback |
 | `mma_fp8_e4m3()` | PH1-04 | Add standard per-tensor E4M3 MMA for SM89 |
 | `hc_fp8_mix_read(T=1)` | PH1-04 | Run non-TMA Ada implementation, preserve scale order |
+| `gdn_recurrence_bf16()` / `gdn_chunk_kernel` | PH1-05 | Replace mandatory SM90-only mbarrier-init fence with a validated CTA-local sequence |
 | `dec_gdn_rec()` / `dec_gdn_rec_seg()` | PH1-05 | Dispatch to split kernels on SM89 |
 | `dec_gdn_rec_split()` / `dec_gdn_rec_seg_split()` | PH1-05 | Preserve state/norm/event flow across every caller branch |
 | `experts.hpp::fp4_l` | PH1-06 | Force false on SM89; use NVFP4 MMQ |
@@ -448,7 +458,8 @@ If a mandatory subsystem cannot be completed, stop model-level claims at that bo
 - NVFP4 format/dispatch: `src/models/qwen4exp/prefill/experts.hpp`, `expert_mmq.cpp`, `src/prefill/mmq/mmq.cuh`, `src/prefill/moe_fp4.cu`, `src/models/qwen4exp/kernels/dec_moe.cuh`, `src/kernels/cuda/iq_kernels.cu`.
 - Dense rows: `src/models/qwen4exp/load/dense_i8.cpp`, `dense_tc.cu`, `dense_sk.cu`.
 - HC FP8: `src/core/model_file.cpp`, `src/models/qwen4exp/load/weights.cpp`, `include/basalt/kernels/fp8_tma/common.cuh`, `src/models/qwen4exp/kernels/hc_fp8_mix.cu`, `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp`.
-- GDN: `src/kernels/cuda/gdn_window.cu`, `src/models/qwen4exp/decode/verify/record_gdn.cpp`.
+- GDN prompt: `src/kernels/cuda/gdn_prompt.cu`, `src/models/qwen4exp/prefill/gdn.cpp`, `tests/models/qwen4exp/prefill/gdn_chunk_parity.cu`.
+- GDN decode: `src/kernels/cuda/gdn_window.cu`, `src/models/qwen4exp/decode/verify/record_gdn.cpp`.
 - QSA/KV: `src/models/qwen4exp/decode/verify/record_qsa.cpp`, QSA/KV kernel inventory in P0-03.
 
 ### NVIDIA architecture / instruction references
