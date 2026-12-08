@@ -1,0 +1,150 @@
+# P0-11 — Phase 0 Synthesis and Exit Review
+
+**Status:** IN_PROGRESS — working synthesis; Phase 0 is not yet closed.  
+**Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
+**Target:** SM89 primary GPU, first model Qwen4-35B-A3B (`qwen4exp`, `kA3b`).
+
+## 1. Executive disposition
+
+The repository is a credible SM89 port candidate. The evidence supports a path forward using Ada-capable operations and existing ordinary kernels; there is no technical basis to abandon the effort. However, the current project is not yet SM89-primary-capable, and source candidates do not establish a passing runtime.
+
+The first usable target is deliberately narrow:
+
+- RTX 4090 / SM89 as the **primary** CUDA device, independent of `PEER_ADA`.
+- One GPU, one serving slot, text-only Qwen4-35B-A3B.
+- Standard Qwen4-A3B Basalt pack; retain native NVFP4 routed-expert storage and scale tails.
+- Prefill NVFP4 via MMQ (Q8_1 activations and INT8 Tensor Core).
+- Decode NVFP4 via the source-confirmed A3B generic grouped route (Q8_1 + DP4A) on the 2048×512 expert geometry.
+- FP16 KV correctness baseline, then INT8 KV.
+- Bounded expert VRAM residency with explicit CPU-tier reporting; PLE storage mode measured separately.
+- MTP/DFlash2, vision/video, peer-GPU, long-context stretch and dedicated Blackwell FP4 acceleration are separate gates.
+
+This does not claim a working SM89 binary or a measured performance outcome.
+
+## 2. Evidence inventory
+
+| Work package | Current status | Primary evidence | Remaining exit work |
+|---|---|---|---|
+| P0-01 Repository baseline | COMPLETE | Repository baseline and build/test/bench inventories | Refresh baseline only if the port source SHA is intentionally advanced |
+| P0-02 Build/architecture | COMPLETE | Primary allowlist, PEER_ADA distinction, target/CI matrix | Convert source map into a precise Phase 1 build and runtime capability design |
+| P0-03 CUDA inventory | COMPLETE | All tracked CUDA TUs, device headers, subsystem and caller maps | Resolve per-kernel A3B alternatives as detailed in P0-04 through P0-09 |
+| P0-04 Blackwell dependencies | PARTIAL | TMA, clusters/DSM, Dense TC, QSA/GDN/HC and NVFP4 analysis | Finish all mandatory Qwen4-A3B callsites, guard/fallback edges and common support TUs |
+| P0-05 formats | IN_PROGRESS | A3B pack and loader docs; NVFP4 MMQ + grouped decode/CPU routes | Close exact loader/transfer contracts for dense INT8, HC FP8, head, embedding and PLE |
+| P0-06 attention/KV | IN_PROGRESS | QSA/GDN call graph, indexer/selection and KV source families | Close every A3B launch and prove Ada alternatives/state lifecycle |
+| P0-07 MoE | IN_PROGRESS | Prefill MMQ, decode grouped NVFP4 DP4A, expert tiers and CPU AVX2/AVX-512 | Verify SM89 generated code, kernel parity, expert transfer and tier reporting |
+| P0-08 memory/transfers | IN_PROGRESS | VRAM/host/pinned/SSD/peer ownership and resource model | Trace residency planner, async copy completion and real capacity under the 4090 profile |
+| P0-09 model/kernel matrix | IN_PROGRESS | A3B shape/format requirements mapped to core subsystems | Finish all mandatory projections/HC/QSA/GDN/KV/PLE/serving and shape instantiations |
+| P0-10 validation | IN_PROGRESS | Existing build/tests, CPU references, bench and acceptance design | Freeze fixtures/tolerances and physical SM89 test matrix; no fabricated results |
+| P0-11 synthesis | IN_PROGRESS | This document | Close remaining items and produce an evidence-backed exit recommendation |
+
+## 3. Non-negotiable architecture decisions
+
+### 3.1 Primary SM89 is a distinct target
+
+- Add a genuine SM89 primary architecture selection and runtime device capability.
+- Do not reuse `PEER_ADA` as evidence or implementation of primary support.
+- Keep SM120/SM121 specialized targets and runtime paths intact.
+- Build-target architecture and actual runtime primary-device capability must be checked separately.
+- No Blackwell-specific target can be relabelled as a generic Ada target.
+
+### 3.2 NVFP4 means format compatibility, not native Blackwell FP4 instructions
+
+The standard A3B pack uses NVFP4 experts. That storage format is required for the first model-support milestone. The first SM89 routes are different from Blackwell's direct FP4 acceleration:
+
+| Stage | First SM89 candidate | What must be proven |
+|---|---|---|
+| Prefill MoE | NVFP4 MMQ, Q8_1 activation, INT8 Tensor Core | SM89 selector always bypasses direct FP4; pack bytes and tail scales survive gather |
+| Decode/verify MoE | A3B `native_expert_grouped`, Q8_1 activation, DP4A | `Fmt<40>` and 2048×512 specialized route compile/run on SM89; parity and tail scales |
+| CPU tier | Existing AVX2/AVX-512 NVFP4 kernels | Runtime feature selection, parity, throughput and visible accounting |
+| Deferred optimization | Direct block-scaled FP4 MMA / W4A4 | Reconsider only after baseline end-to-end measurements |
+
+The TMA mode under `dec_moe_vram` is not the default A3B route under the inspected `DecMoe::vram=-1` setup. Keep it as a separate alternate-path guard requirement. Do not confuse `DecMoe::vram` with the external tier value carried by `DmRing::kind`.
+
+## 4. Main critical path
+
+```text
+P0-04: finish architecture-specific dependencies
+   |
+   v
+PH1-01: build target / SM89 primary selection
+   |
+   v
+PH1-02: central runtime capability and dispatch boundary
+   |
+   v
+PH1-03: Ada kernel alternatives
+   |     - dense TC fallback
+   |     - QSA mid projection
+   |     - GDN split and unfused path
+   |     - HC block-local path
+   |     - NVFP4 prefill MMQ and decode grouped DP4A
+   |
+   +------> PH1-04: A3B loader and pack formats
+                    |
+                    v
+             PH1-05: QSA/GDN/KV/PLE + text prefill
+                    |
+                    v
+             PH1-06: MoE decode + residency
+                    |
+                    v
+             PH1-07: one-GPU, one-slot text serving
+                    |
+                    v
+             PH1-08: correctness / sanitizer / quality /
+                     memory / performance / SM120+121 regression
+                    |
+                    v
+             PH1-09: Flash-Next and optional capabilities
+```
+
+Some kernel tasks can be developed independently, but model-level acceptance must not bypass their prerequisite evidence.
+
+## 5. Blocker and risk register
+
+| ID | Severity | Blocker / risk | Current understanding | Closure requirement |
+|---|---|---|---|---|
+| R-01 | Critical | No primary SM89 build target | Existing primary architecture selection focuses on SM120/SM121 | Define explicit SM89 primary build and maintain Blackwell lane |
+| R-02 | Critical | Runtime capability checks are distributed | Shape/type predicates can pass without proving hardware support | Centralize or explicitly audit device capability at public launch boundaries |
+| R-03 | Critical | A3B prefill may select Blackwell direct FP4 | `fp4_l` predicate lacks a visible architecture term | SM89 must force MMQ for every prompt length |
+| R-04 | High | A3B decode grouped route not yet physically proven | Generic NVFP4/DP4A route exists in source | Compile/execute exact A3B path on SM89; compare with CPU/reference |
+| R-05 | Critical | Dense TC has SM90-only body/low-arch trap | Dense-SK/W8A8 candidate paths exist | Trace all A3B callers and select a correct Ada path |
+| R-06 | Critical | QSA middle projection is SM90+ TMA | Lower-arch caller fallback unresolved | Add capability-safe projection route and verify state/indexer results |
+| R-07 | Critical | GDN fused middle chain / cluster recurrence | SM90-only fusion and split fallback exist | Prove A3B unfused path and recurrent state parity |
+| R-08 | Critical | HC8/HC fused relies on cluster/DSM/TMA in some variants | A3B-specific instantiations exist | Ensure a CTA-local/non-TMA A3B path and safe synchronization |
+| R-09 | High | KV and PLE lifecycle not fully validated | FP16/INT8 KV; IQ4_NL PLE source paths exist | Close append/read/resolve and direct/RAM PLE correctness |
+| R-10 | High | 24GB memory fit is unknown | Tiering is source-mapped, not measured | Measure VRAM/RAM/PCIe/SSD and context/slot configuration |
+| R-11 | High | Hosted CI is not an SM89 GPU validator | Existing CI primarily covers CPU tests and architecture packaging | Add authorized physical RTX4090 validation and retain SM120/121 regression |
+| R-12 | Medium | Flash-Next / optional features may expand scope | Separate `kFlash` and A3B contracts | Keep them outside initial A3B gate |
+
+## 6. Phase 0 exit checklist
+
+| Exit condition | Current disposition |
+|---|---|
+| Exact source baseline and build/test topology | COMPLETE |
+| Primary vs peer architecture distinction | COMPLETE |
+| CUDA translation-unit and device-header inventory | COMPLETE |
+| All mandatory A3B Blackwell-only dependency/caller chains | OPEN — P0-04 PARTIAL |
+| A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
+| QSA/GDN/KV prefill/decode state lifecycle | OPEN — P0-06 IN_PROGRESS |
+| A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
+| Memory ownership, copy completion and capacity model | OPEN — P0-08 IN_PROGRESS |
+| Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
+| Reproducible CPU/SM89/SM120/SM121 validation plan | OPEN — P0-10 IN_PROGRESS |
+| Final blockers, implementation dependencies and exit recommendation | OPEN — P0-11 IN_PROGRESS |
+
+Phase 0 is **not complete** until every remaining mandatory item is either evidenced or explicitly accepted as a known limitation in the exit review. The current Phase 1 blueprint is a detailed handoff draft, not a substitute for these exit conditions.
+
+## 7. Evidence quality and limitations
+
+- Source observations in this package are pinned to `03e897d4d5534075733607eddce2e04832d4c213`.
+- Model pack format statements are tied to the model and model-file docs at that same source revision.
+- A source path, architecture guard, or template registration does not establish successful machine-code generation or runtime correctness on SM89.
+- The RTX 4090 memory size is an input to the later measurement plan, not evidence that A3B fits or runs at a particular context.
+- The old Adamant SM89 port and older SM80 ports are feasibility precedents only; they are not patch sources or proof of current Basalt compatibility.
+
+## 8. Change-control boundary
+
+No C/C++/CUDA source, CMake, CI workflow, packaging, model artifact or runtime setting was changed. No configure, build, test, benchmark, sanitizer or inference command was run during this investigation.
+
+Phase 1 implementation remains **NOT AUTHORIZED** until this document is closed with an explicit Phase 0 recommendation and the repository owner authorizes the next phase.
