@@ -476,6 +476,8 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-16 may be developed in p
 **Primary files:**
 - `src/kernels/cuda/dense_ops.cu`
 - `src/models/qwen4exp/kernels/hc8_gr.cu`
+- `src/models/qwen4exp/kernels/hc_fused.cu`
+- `src/models/qwen4exp/kernels/hc_fused_a3b.cu`
 - root `CMakeLists.txt` and the relevant kernel target properties
 - callers of `gdn_gating_proj()` and HC8 fallback dispatch
 
@@ -486,22 +488,28 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-16 may be developed in p
 - Qwen4Exp's `model_qwen4exp_kernels` target inherits the primary architecture and contains `hc8_gr.cu`.
 - `hc8_gr.cu:195` declares `hc8_down_kernel` with `__cluster_dims__(MAX_HC,1,1)`; its body uses `cg::this_cluster`, `cl.sync()` and `cl.map_shared_rank`. No SM90 compile guard was found around this kernel definition.
 - The standard A3B pack takes the HC FP8 route first, but the HC8 kernel remains part of the compiled Qwen4Exp translation unit. Runtime non-selection does not remove its compile-time architecture dependency.
-- NVIDIA CUDA Programming Guide defines compile-time `__cluster_dims__` for compute capability 9.0 and higher. The relevant cluster feature set (thread-block clusters and DSM) is absent on SM89.
+- `hc_fused.cu:218-260,1171-1194,1357-1364,1903-1911,2123-2153` contains `mbarrier.init`, the unguarded `fence.mbarrier_init.release.cluster`, TMA bulk/tensor-map primitives and instantiated fused/wide kernels. The device definitions do not show an SM90+ preprocessor guard in the inspected source.
+- `hc_fused_a3b.cu:1-7` defines the A3B dimensions (2048 / 256) and textually includes the same `hc_fused.cu`, producing an A3B-width instantiation of that TMA device implementation.
+- `qwen4exp.cmake:4-62` places `hc_fused.cu`, `hc_fused_a3b.cu` and `hc8_gr.cu` in `model_qwen4exp_kernels`; this target inherits the primary architecture. The only explicitly A-variant Qwen4Exp target in this module is the separate `model_qwen4exp_hc_fp8_mix` library at lines 64-67.
+- `hc_fused.cu:1663-1710` has a host-side `dev_info().ok` predicate requiring `major == 12`. This prevents runtime selection on SM89 but does not exclude its device asm/kernel definitions from the SM89 compilation pass.
+- NVIDIA CUDA Programming Guide defines compile-time `__cluster_dims__` for compute capability 9.0 and higher. The relevant cluster/DSM/TMA device facilities are not an SM89 execution path.
 
 **Implementation intent:**
 1. Treat source compilation eligibility and runtime dispatch eligibility as separate gates. An unused cluster-only kernel can still prevent the full SM89 object from compiling.
 2. Guard or move `gdn_gating_proj_kernel` and its device-only cluster body so the SM89 object does not contain the cluster attribute or DSM instructions. Keep the Blackwell implementation and its wrapper available in the Blackwell build.
 3. Locate every `gdn_gating_proj()` caller across model and test targets. If any SM89-required caller exists, provide a CTA-local or multi-kernel alternative; otherwise return a clear unsupported result on SM89 and keep the operation outside the A3B acceptance path.
 4. Guard or split `hc8_down_kernel` so the SM89 Qwen4Exp object does not instantiate the cluster/DSM body. Do not make the standard A3B HC FP8 route depend on HC8.
-5. Keep the HC8 runtime selector capability-aware. On SM89, it must either select a real Ada-safe implementation or fail deterministically; it must not call the Blackwell cluster kernel.
-6. Audit all other tracked production CUDA TUs for unguarded `__cluster_dims__`, `cooperative_groups::this_cluster`, `cluster.sync`, `map_shared_rank`, `barrier.cluster` and cluster-scope mbarrier fences. Record each occurrence as guarded, architecture-specific target, unused/optional or unresolved.
-7. Preserve target ownership and Blackwell code generation. Do not globally disable these kernels or weaken Blackwell paths to make the Ada build pass.
+5. Guard or move the TMA/cluster-fence device implementation in both `hc_fused.cu` and `hc_fused_a3b.cu` out of the SM89 object. Preserve the host API so the existing runtime predicate can reject fused HC cleanly on Ada while Blackwell keeps its current implementation.
+6. Keep the HC8 and fused-HC runtime selectors capability-aware. On SM89, each must either select a real Ada-safe implementation or return a deterministic unsupported/fallback result; neither may call the Blackwell cluster/TMA kernel.
+7. Audit all other tracked production CUDA TUs for unguarded `__cluster_dims__`, `cooperative_groups::this_cluster`, `cluster.sync`, `map_shared_rank`, `barrier.cluster`, TMA bulk/tensor-map instructions and cluster-scope mbarrier fences. Record each occurrence as guarded, architecture-specific target, unused/optional or unresolved.
+8. Preserve target ownership and Blackwell code generation. Do not globally disable these kernels or weaken Blackwell paths to make the Ada build pass.
 
 **Acceptance:**
-- Every primary SM89 production CUDA TU compiles without cluster-only kernel attributes/instructions in its SM89 device object.
+- Every primary SM89 production CUDA TU compiles without unguarded cluster/DSM or TMA-only device instructions in its SM89 device object, including `hc_fused.cu` and its A3B include variant.
 - Build/compile-command inventory explicitly shows the Blackwell cluster implementations remain compiled for their supported targets.
 - All callers of `gdn_gating_proj()` are classified, and any SM89-required call has a validated fallback.
 - Standard A3B HC FP8 execution cannot fall through to HC8 cluster code on SM89.
+- SM89 compilation excludes the TMA/cluster-fence device code in both fused HC width variants; Blackwell fused implementations remain available.
 - A source-level audit table covers all production `__cluster_dims__`/DSM occurrences in the repository baseline.
 - Blackwell SM120/SM121 behavior and performance path remain intact.
 
