@@ -4,6 +4,19 @@
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Reference port:** `nixcat-dev/adamant` Ada port commit `043b67fa02b4b8552872b1969aafc7741b6f0898` (2026-11-02)
 
+## 1.1 First-port model scope (confirmed)
+
+The first implementation and acceptance target is **Qwen3.8-Flash-Next on the current Basalt `qwen4exp` architecture path**. This is a scope decision, not a compatibility result. The Qwen4Exp path is the technical center of the remaining investigation; all required QSA, GDN, HC, MoE, quantization, PLE, attention/KV and loader contracts must be closed for this checkpoint.
+
+- GLM-5.3-Flash and DeepSeek-V4.1 are confirmed excluded from the first-port target. Their already-recorded kernel findings remain useful as archived source evidence, but do not drive first-port implementation sequencing.
+- ERNIE-5.5, Hy4-flash and Gemma 4 are deferred, not rejected.
+- Inkling 2 remains undecided; its Cluster-path issue is not an exclusion decision.
+- Qwen3.8-27B and other Qwen checkpoints/architectures are not automatically covered.
+- Language/text inference is the initial modality target. Vision and multimodal input require a separate scope and acceptance decision.
+- MTP/speculative-draft execution can be deferred only after confirming the ordinary decode path and checkpoint contract do not require it. PLE remains mandatory wherever the selected checkpoint uses it.
+
+The report may retain cross-model evidence, but the P0-04 critical-path closure should prioritize Qwen4Exp and shared infrastructure used by that target.
+
 ## 1. Executive finding
 
 Native SM89 primary-GPU support remains a viable engineering target. The current Basalt source is not ready to run on SM89 by changing only `CMAKE_CUDA_ARCHITECTURES`: several production paths still select kernels whose device bodies are compiled only for SM90+ or explicitly trap below SM90, and some model dispatch gates check format/shape but not the GPU capability.
