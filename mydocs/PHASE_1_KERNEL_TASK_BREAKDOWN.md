@@ -36,9 +36,10 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-07 | NVFP4 decode and expert tiers | PH1-02 | P0 | A3B 2048×512 grouped decode works and tier accounting is correct |
 | PH1-08 | QSA, KV and sequence lifecycle | PH1-02, PH1-03 | P0 | A3B attention and state lifecycle run on Ada-safe paths |
 | PH1-09 | A3B loader, PLE, embedding and head | PH1-01, PH1-02 | P0 | Standard pack loads without expert or HC re-quantization |
-| PH1-10 | One-GPU text serving integration | PH1-03..09 | P0 | One RTX 4090 / one slot / text-only generation |
+| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13 | P0 | One RTX 4090 / one slot / text-only generation |
 | PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
+| PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
 
 Work items PH1-03 through PH1-09 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface. The merge order remains dependency-gated.
 
@@ -347,7 +348,10 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 3. Keep NVFP4 expert bytes unchanged; do not invent a Q6_K/Q8_0 expert conversion fallback not documented by the converter.
 4. Keep the HC FP8 section as-is; PH1-04 changes its compute schedule, not its storage format.
 5. Trace PLE IQ4_NL loader, device/host residency, random reads and `direct` vs `ram` policy.
-6. Validate INT8 head and Q8_0 embedding with the exact A3B shapes, and ensure all required non-TMA operations are selected.
+5a. Treat the PLE table as a side-table I/O path, not as a resident model tensor: the default Direct mode uses `PleReader` + host `gather_rows` + FP32 staging + `cudaMemcpyAsync` to the device. Check the A3B active row width (`n_embd/16=128`) from the pack metadata. Compare Direct and RAM modes byte-for-byte at the decoded-row level. Do not assume the separate mapped-host `ple_dev_gather` path is the standard prompt caller.
+5b. Preserve the Q8_0 embedding table's `NativeEmbed` mapped-host alias/hot-row mechanism. Test the ordinary `iq_embed_rows` dequant path, page-lock/device-alias success, and the full-VRAM fallback if pinning fails. Report the selected allocation mode.
+5c. Keep `head_i8` codes and FP32 row scales unchanged. The output-head kernel/target separation is owned by PH1-13; PH1-09 validates its metadata, tensor geometry and loader contract.
+6. Validate the `head_i8` metadata and exact A3B dimensions; the Ada DP4A implementation and T>8 policy are owned by PH1-13.
 7. MTP/DFlash2 and vision tensors may be loaded but are not runtime acceptance prerequisites for the first plain text pass.
 
 **Acceptance:**
@@ -357,6 +361,38 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 - PLE direct and RAM modes both load the same IQ4_NL values and produce consistent PLE outputs.
 - Text-only generation reaches the first token with MTP/DFlash2/vision disabled.
 
+### PH1-13 — W8A8 output-head Ada target split
+
+**Priority:** P0 for standard A3B one-token decode; wider-window support is an explicit sub-gate.
+**Primary files:**
+- `src/prefill/i8_gemm.cu`
+- `include/basalt/prefill/i8_gemm.hpp`
+- `src/models/qwen4exp/kernels/dense_w8a8.cu`
+- `src/models/qwen4exp/decode/native_head.cpp`
+- `src/models/qwen4exp/decode/verify/record_head.cpp`
+- root `CMakeLists.txt` and `src/models/qwen4exp/qwen4exp.cmake`
+- `tests/kernels/i8_gemm_epilogue_test.cpp`
+
+**Source facts:**
+- The published A3B pack provides `head_i8`; `NativeHead::load_i8` validates its tensor dimensions and loads INT8 codes plus FP32 row scales.
+- `NativeHead::run` is the ordinary one-token decode route: it quantizes the activation to Q8_1 and calls `w8a8_head`.
+- `dense_w8a8.cu` delegates to `i8::gemm_segmented`. The dispatcher calls `gemv_segmented` for `T<=8`, where the product uses `dp4a`; `T>8` dispatches the tiled TMA GEMM.
+- The same `src/prefill/i8_gemm.cu` TU contains TMA tensor-map operations and `fence.mbarrier_init.release.cluster`. Root CMake builds `prefill_i8` with the Blackwell A-variant architecture, and Qwen4Exp links that library into `model_qwen4exp_kernels`. It cannot be treated as an Ada target merely because its short-window branch uses DP4A.
+
+**Implementation intent:**
+1. Preserve the standard A3B `head_i8` section and FP32 per-row scales.
+2. Separate the Ada-safe `gemv_segmented` DP4A implementation into an SM89-compilable TU/target or isolate it behind compile-time guards so TMA/cluster device code is not assembled for SM89.
+3. Make Qwen4Exp's W8A8 wrapper link the Ada GEMV implementation on SM89 while retaining the existing Blackwell `prefill_i8` GEMM/TMA path for SM120/SM121.
+4. For the initial one-slot, no-MTP/DFlash2 acceptance, require `T=1` to take the Ada DP4A path.
+5. Define the `T>8` policy explicitly. Preferred options are chunking into DP4A groups of at most eight or a new Ada non-TMA INT8 GEMM. Until one is implemented and tested, mark >8-token speculative/batched head windows outside first acceptance; never let them fall through to TMA on SM89.
+6. Keep verifier/head-output memory layout, row scales, output epilogue order and segmented offsets identical to the existing path.
+
+**Acceptance:**
+- SM89 compile/link includes the DP4A GEMV object but not the TMA-only GEMM instructions.
+- Tests cover T=1,2,5,8 and exact A3B `head_i8` dimensions with output parity.
+- The T=8/T=9 boundary is explicit: T=9 either selects a verified chunked Ada fallback or is rejected as an unsupported optional window; it never enters the Blackwell TMA kernel.
+- SM120/SM121 continues to execute the existing TMA GEMM path and its current epilogue/split-K tests.
+- The first end-to-end A3B text run reaches a token using the Ada head path and records the dispatch decision.
 ### PH1-10 — One-GPU text serving integration
 
 **Priority:** P0  
@@ -429,6 +465,9 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
 | `qsa_qproj_half` with `N==2560` | PH1-08/12 | Not selected by A3B (N=2048); separate kFlash gate |
 | `qsa_prompt_attn_union` | PH1-08 | A3B prompt caller tries this before per-query fallback; standard FP16 MMA + cp.async | Add dedicated A3B union/split-D parity; current batch-attention parity does not cover this entrypoint |
+| `PleTable::gather_rows` / `Prefill::Run::ple_land` | PH1-09 | Direct SSD/RAM row gather to host FP32 staging then async H2D ping-pong upload | Verify A3B active row width, Direct/RAM equality, event ordering and memory/I/O telemetry |
+| `NativeEmbed::load` / `iq_embed_rows` | PH1-09 | Q8_0 mapped-host alias + hot VRAM rows; ordinary per-token row dequant | Test host registration, row identity and full-VRAM fallback |
+| `NativeHead::run` → `w8a8_head` → `gemv_segmented` | PH1-13 | T=1..8 uses DP4A; T>8 currently reaches TMA GEMM in Blackwell-only `prefill_i8` | Split Ada DP4A target and enforce T>8 boundary; retain Blackwell TMA GEMM |
 | `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
 | `kv_append_step` / `kv_append_q8_step` and `kv_gather_step` / `kv_gather_q8_step` | PH1-08 | Ordinary page append/gather; Q8 path stores 64-value FP16 scales and gathers to FP16 scratch |
 | `kv_stream_resolve` / `copy_kernel` | PH1-08/10 | Explicit mode-1 pinned-host streaming; validate slot selection, 16-byte uint4 copies and miss counters on SM89 |
@@ -447,10 +486,11 @@ A task can be marked complete only if both its code review and its acceptance ev
 2. PH1-02: capability contract and dispatch tests.
 3. PH1-03/04/05: dense, HC FP8 and GDN Ada kernel paths.
 4. PH1-06/07: NVFP4 prefill/decode.
-5. PH1-08/09: QSA/KV, loader/PLE/head.
-6. PH1-10: end-to-end A3B text serving.
-7. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
-8. PH1-12: Flash-Next and optional capabilities.
+5. PH1-08/09: QSA/KV, PLE/embedding and pack loaders.
+6. PH1-13: A3B W8A8 head DP4A split and verifier-window policy.
+7. PH1-10: end-to-end A3B text serving.
+8. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
+9. PH1-12: Flash-Next and optional capabilities.
 
 If a mandatory subsystem cannot be completed, stop model-level claims at that boundary and document the explicit limitation. Do not compensate by silently routing all work to CPU or weakening model format requirements.
 
