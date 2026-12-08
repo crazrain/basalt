@@ -128,6 +128,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-17 | High | W8A8 verifier windows over 8 tokens enter TMA GEMM | Current `gemm_segmented` uses DP4A GEMV only through T=8 | Implement a chunked <=8 DP4A fallback or keep >8 explicitly outside first A3B acceptance; never dispatch TMA on SM89 |
 | R-18 | Medium | Q8_0 embedding depends on mapped/pinned host allocation | NativeEmbed can fall back to VRAM if mapping fails; no physical SM89 memory evidence exists | Validate device alias, hot rows, failure fallback and report pinned/RAM/VRAM usage |
 | R-19 | Medium | PLE SSD/RAM behavior can dominate prompt latency or memory | Direct is default and uses PleReader; RAM locks the table; optional ple_dev uses a different mapped-host route | Verify active A3B row width and Direct/RAM identity; measure I/O, cache, staging, H2D overlap and RAM headroom |
+| R-20 | Critical | Unconditional SM90+ Cluster/DSM kernel definitions are included in primary-inherited shared and Qwen4Exp targets | `dense_ops.cu:gdn_gating_proj_kernel` and `hc8_gr.cu:hc8_down_kernel` have `__cluster_dims__`/DSM bodies without visible SM90 compile guards | Isolate/guard those definitions before SM89 build; retain Blackwell target path; exhaustively audit all production cluster/DSM symbols |
 
 ## 6. Phase 0 exit checklist
 
