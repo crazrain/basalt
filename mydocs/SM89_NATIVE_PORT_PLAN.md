@@ -87,18 +87,32 @@ For each dependency, determine whether SM89 has a direct equivalent, a different
 - Prefetch, eviction, transfer overlap, and synchronization.
 - Ensure Ada fallback paths preserve the intended memory semantics.
 
-## 5. Model validation priority
+## 5. Model validation priority and initial support boundary
 
-The following are investigation priorities only; listing a model does not imply compatibility:
+The first SM89 implementation target is deliberately narrowed to one model execution family:
 
-1. Qwen4-35B-A3B
-2. Qwen3.8-Flash-Next
-3. Qwen3.8-27B
-4. DeepSeek-V4.1-Flash
-5. Hy4-flash
-6. GLM-5.3-Flash
+- **Primary checkpoint:** Qwen3.8-Flash-Next.
+- **Implementation architecture:** `qwen4exp`. Qwen3.8-Flash-Next is treated as a checkpoint/model variant handled by this architecture path, not as a second independent architecture to port.
+- **Primary GPU:** NVIDIA Ada SM89, including RTX 4090.
+- **Initial modality boundary:** language/text inference first. Vision-tower and multimodal image-input support are separate scope items and must not be implied by text-path support.
+- **Optional acceleration boundary:** MTP/speculative-draft execution is not an initial acceptance requirement unless the selected checkpoint/runtime contract makes it mandatory. The ordinary target decode path must work without silently assuming MTP availability.
+- **Memory/embedding boundary:** PLE is part of the model contract where present and must be accounted for in loading, host/VRAM residency, paging and correctness. It must not be dropped merely to simplify the port.
 
-For each model, record architecture, tensor formats, quantization, attention/KV requirements, MoE requirements, optional features, and evidence-backed compatibility status.
+### 5.1 Explicit model disposition
+
+| Model / family | Phase 0 / initial SM89 disposition | Rule |
+|---|---|---|
+| Qwen3.8-Flash-Next on `qwen4exp` | **PRIMARY TARGET** | Complete the current Basalt architecture path for SM89 end to end; this is the first acceptance model. |
+| Other checkpoints using `qwen4exp` | FOLLOW-UP CANDIDATES | Reuse the architecture work only after checkpoint-specific shapes, tensor formats, optional components and loader contracts are verified. |
+| GLM-5.3-Flash | **EXCLUDED — confirmed decision** | Do not spend first-port implementation or validation effort on this model. Existing source findings remain historical evidence only. |
+| DeepSeek-V4.1 | **EXCLUDED — confirmed decision** | Same boundary as GLM; do not include its model-specific kernels in the first-port critical path. |
+| ERNIE-5.5, Hy4-flash, Gemma 4 | DEFERRED, NOT REJECTED | Preserve the source findings; reconsider after the Qwen4Exp target is stable. |
+| Inkling 2 | UNDECIDED / SEPARATE REVIEW | Cluster-based attention risk is recorded, but exclusion has not been approved. Do not mark it excluded. |
+| Qwen3.8-27B and other Qwen architectures | NOT IN INITIAL ACCEPTANCE SET | Do not infer support from the Qwen brand or from Qwen4Exp support; require an explicit architecture/checkpoint mapping. |
+
+For the primary checkpoint, Phase 0 must map the exact current-Basalt loader/configuration, layer shapes, tensor formats, QSA/GDN/HC execution, MoE routing, PLE memory behavior, attention/KV behavior and all mandatory kernel paths. A successful compile or one working kernel is not model support.
+
+This is a prioritization decision, not a claim that the current source already runs on SM89.
 
 ## 6. Delivery phases
 
