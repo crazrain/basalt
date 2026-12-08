@@ -39,6 +39,7 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
 | PH1-14 | GDN prompt CTA-local mbarrier init and BF16 path | PH1-01, PH1-02 | P0 | A3B BF16 prompt GDN compiles on SM89; no cluster fence; state parity passes |
 | PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
+| PH1-16 | Isolate unguarded SM90 Cluster/DSM kernel definitions | PH1-01, PH1-02 | P0 | All primary SM89 TUs compile without cluster-only definitions; Blackwell variants remain available |
 | PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13 | P0 | One RTX 4090 / one slot / text-only generation |
 | PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
@@ -469,6 +470,44 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-15 may be developed in p
 - Blackwell and existing per-query QSA paths retain their current dispatch behavior.
 
 
+### PH1-16 — Isolate unguarded SM90 Cluster/DSM kernel definitions
+
+**Priority:** P0 / blocking for the SM89 primary build  
+**Primary files:**
+- `src/kernels/cuda/dense_ops.cu`
+- `src/models/qwen4exp/kernels/hc8_gr.cu`
+- root `CMakeLists.txt` and the relevant kernel target properties
+- callers of `gdn_gating_proj()` and HC8 fallback dispatch
+
+**Source facts:**
+- The shared `kernels` target contains `dense_ops.cu` and inherits the selected primary `CMAKE_CUDA_ARCHITECTURES`.
+- `dense_ops.cu:402` declares `gdn_gating_proj_kernel` with `__cluster_dims__(1,1,GP_S)`, where `GP_S=8`; its body constructs a `cooperative_groups::cluster_group`, calls `cluster.sync()`, maps distributed shared memory with `map_shared_rank`, and synchronizes the cluster again. No SM90 compile guard was found around this kernel definition.
+- The kernel has exported `gdn_gating_proj()` wrappers at `dense_ops.cu:1050-1073`; those construct a grid with `grid.z=GP_S`. The traced A3B prefill and decode GDN callers do not use this function, but other model/runtime callers have not been exhaustively mapped.
+- Qwen4Exp's `model_qwen4exp_kernels` target inherits the primary architecture and contains `hc8_gr.cu`.
+- `hc8_gr.cu:195` declares `hc8_down_kernel` with `__cluster_dims__(MAX_HC,1,1)`; its body uses `cg::this_cluster`, `cl.sync()` and `cl.map_shared_rank`. No SM90 compile guard was found around this kernel definition.
+- The standard A3B pack takes the HC FP8 route first, but the HC8 kernel remains part of the compiled Qwen4Exp translation unit. Runtime non-selection does not remove its compile-time architecture dependency.
+- NVIDIA CUDA Programming Guide defines compile-time `__cluster_dims__` for compute capability 9.0 and higher. The relevant cluster feature set (thread-block clusters and DSM) is absent on SM89.
+
+**Implementation intent:**
+1. Treat source compilation eligibility and runtime dispatch eligibility as separate gates. An unused cluster-only kernel can still prevent the full SM89 object from compiling.
+2. Guard or move `gdn_gating_proj_kernel` and its device-only cluster body so the SM89 object does not contain the cluster attribute or DSM instructions. Keep the Blackwell implementation and its wrapper available in the Blackwell build.
+3. Locate every `gdn_gating_proj()` caller across model and test targets. If any SM89-required caller exists, provide a CTA-local or multi-kernel alternative; otherwise return a clear unsupported result on SM89 and keep the operation outside the A3B acceptance path.
+4. Guard or split `hc8_down_kernel` so the SM89 Qwen4Exp object does not instantiate the cluster/DSM body. Do not make the standard A3B HC FP8 route depend on HC8.
+5. Keep the HC8 runtime selector capability-aware. On SM89, it must either select a real Ada-safe implementation or fail deterministically; it must not call the Blackwell cluster kernel.
+6. Audit all other tracked production CUDA TUs for unguarded `__cluster_dims__`, `cooperative_groups::this_cluster`, `cluster.sync`, `map_shared_rank`, `barrier.cluster` and cluster-scope mbarrier fences. Record each occurrence as guarded, architecture-specific target, unused/optional or unresolved.
+7. Preserve target ownership and Blackwell code generation. Do not globally disable these kernels or weaken Blackwell paths to make the Ada build pass.
+
+**Acceptance:**
+- Every primary SM89 production CUDA TU compiles without cluster-only kernel attributes/instructions in its SM89 device object.
+- Build/compile-command inventory explicitly shows the Blackwell cluster implementations remain compiled for their supported targets.
+- All callers of `gdn_gating_proj()` are classified, and any SM89-required call has a validated fallback.
+- Standard A3B HC FP8 execution cannot fall through to HC8 cluster code on SM89.
+- A source-level audit table covers all production `__cluster_dims__`/DSM occurrences in the repository baseline.
+- Blackwell SM120/SM121 behavior and performance path remain intact.
+
+**Architecture reference:** [NVIDIA CUDA Programming Guide — Thread Block Clusters](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/cpp-language-extensions.html#thread-block-cluster) states compile-time cluster dimensions are a compute capability 9.0+ facility; [Compute Capability Feature Support](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html) lists Thread Block Clusters and Distributed Shared Memory beginning at CC 9.0.
+
+
 ### PH1-10 — One-GPU text serving integration
 
 **Priority:** P0  
@@ -548,7 +587,8 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
 | `kv_append_step` / `kv_append_q8_step` and `kv_gather_step` / `kv_gather_q8_step` | PH1-08 | Ordinary page append/gather; Q8 path stores 64-value FP16 scales and gathers to FP16 scratch |
 | `kv_stream_resolve` / `copy_kernel` | PH1-08/10 | Explicit mode-1 pinned-host streaming; validate slot selection, 16-byte uint4 copies and miss counters on SM89 |
-| `gdn_gating_proj_kernel` in shared `dense_ops.cu` | PH1-01/02 build audit | Cluster-dimension kernel with no visible wrapper capability check; no A3B caller located, but shared-TU SM89 compilation and other-model callers must be verified |
+| `gdn_gating_proj_kernel` in shared `dense_ops.cu` | PH1-16 | Unconditional `__cluster_dims__(1,1,8)` + DSM; no A3B caller located, but the shared-TU SM89 compilation boundary must be guarded and all other callers classified |
+| `hc8_down_kernel` in `hc8_gr.cu` | PH1-16 | Unconditional `__cluster_dims__(MAX_HC,1,1)` + DSM; guard from SM89 object and never use as standard A3B HC fallback |
 | `hc_fp8_read/place` / `DenseI8::place` | PH1-09 | Retain standard pack sections |
 | expert dispatch / residency plan | PH1-07/10 | Correct tier movement and explicit accounting |
 | hosted CI / release CMake matrix | PH1-01/11 | Add build lane and separate physical SM89 device gate |
@@ -567,9 +607,9 @@ A task can be marked complete only if both its code review and its acceptance ev
 6. PH1-13: A3B W8A8 head DP4A split and verifier-window policy.
 7. PH1-14: GDN prompt barrier and BF16 path.
 8. PH1-15: QSA prompt-union correctness and fallback coverage.
-9. PH1-10: end-to-end A3B text serving.
-10. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
-11. PH1-12: Flash-Next and optional capabilities.
+11. PH1-10: end-to-end A3B text serving.
+12. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
+13. PH1-12: Flash-Next and optional capabilities.
 
 If a mandatory subsystem cannot be completed, stop model-level claims at that boundary and document the explicit limitation. Do not compensate by silently routing all work to CPU or weakening model format requirements.
 
