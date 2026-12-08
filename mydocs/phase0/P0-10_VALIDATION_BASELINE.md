@@ -70,7 +70,9 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - Complete text prompt → prefill → decode → session continuation → reset.
 - Ordinary decode passes with MTP/DFlash2 disabled.
 - Greedy output and logits are compared against a recorded reference.
-- PLE works in both direct-I/O and RAM modes.
+- PLE works in both direct-I/O and RAM modes, with exact A3B active row width and ordered host-to-device ping-pong uploads.
+- Q8_0 token embedding row gathers work from mapped host memory and the selected hot-row/fallback allocation mode is reported.
+- The standard `head_i8` output head works on the Ada DP4A GEMV route for ordinary T=1 decode; no SM89 path reaches the TMA GEMM. Wider verifier windows are tested only against an explicit chunked fallback or are marked outside initial acceptance.
 - GPU/CPU expert tier transitions do not change expert identity or scale-tail values.
 
 ### Initial context and performance
@@ -115,6 +117,8 @@ Each changed kernel or dispatch item must provide:
 - [ ] Separate tests that can run in hosted CI from physical-SM89 tests.
 - [ ] Map CPU reference/parity tests to each replacement kernel.
 - [ ] Freeze A3B pack and prompt fixture hashes.
+- [ ] Add actual-pack PLE Direct/RAM, NativeEmbed mapped-host and head_i8 DP4A tests to the SM89-specific matrix.
+- [ ] Define the supported A3B W8A8 verifier-window size on SM89 and test the T=8/T=9 boundary.
 - [ ] Define numeric tolerances per operation from existing tests or a documented reference.
 - [ ] Define measurement configurations for one-GPU/one-slot and memory tiers.
 - [ ] Preserve SM120/SM121 regression build/test evidence.
@@ -139,6 +143,9 @@ This document defines validation design using the current source and existing te
 | QSA prompt attention | tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp | qsa_prompt_attn_batch vs decode-batch and FP64 host reference for synthetic FP16/INT8/Q4_0 pools | Dedicated qsa_prompt_attn_union and oversized-union split-D test at A3B geometry; actual prefill/qsa.cpp dispatch and real KV pools |
 | QSA decode attention | tests/models/qwen4exp/kernels/qsa_dec_attn_parity.cpp, qsa_dec_fused_parity.cpp | Synthetic Q4_0/NVFP4/INT8/FP16 pools, permuted pages, fused append/post and reference parity | Run exact kA3bShape dispatch on SM89 and validate graph/verify-window/state transitions |
 | QSA KV streaming | tests/models/qwen4exp/kernels/kv_stream_parity.cpp | Resident vs pinned-host pools, evictions, page-map invariants, segmented windows for FP16/INT8/Q4_0 | Physical SM89 PCIe copy ordering, slot reuse, page miss accounting and memory floors under the actual A3B configuration |
+| PLE Direct/RAM | `tests/ngram/ple_reader_test.cpp`, `ple_reader_concurrency_test.cpp`, `ple_reader_ram_test.cpp`, `tests/kernels/ple_gather_pool_test.cpp`, Qwen4Exp PLE parity tests | Reader correctness/concurrency and RAM staging; PLE arithmetic parity | Run exact A3B IQ4_NL table, compare Direct vs RAM row bytes/dequant values, validate two-buffer upload/event ordering, report SSD bytes/cache and RAM/pinned RAM |
+| Q8_0 embedding | Existing quantized embedding/dequant kernels; no A3B mapped-host acceptance test identified in this pass | `iq_embed_rows` / `iq_dequant_f32` ordinary CUDA row dequant | Add A3B mapped-host, hot-row and VRAM-fallback test on SM89; compare against CPU dequant and validate token-row identity |
+| W8A8 head | `tests/kernels/i8_gemm_epilogue_test.cpp` | T=1,5,8 short-window path plus larger TMA GEMM/epilogue/split-K/stream-K cases | Add an Ada-only DP4A object/dispatch test for T=1,2,5,8 and assert T>8 never calls TMA; explicitly test chunked fallback or mark >8 unsupported/deferred |
 | Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
 
 ### HC FP8 reference-test contract
