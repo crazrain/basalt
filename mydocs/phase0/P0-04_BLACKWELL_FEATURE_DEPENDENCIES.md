@@ -187,7 +187,7 @@ This report is deliberately **PARTIAL**. The following work remains before P0-04
 1. Extend the runtime caller/guard matrix to the remaining model-specific paths and Qwen QSA/mid-chain variants. DeepSeek index-key generation and Inkling's eligible short INT8 fused-window path are already confirmed Cluster gaps; ERNIE's HCA/DSA and the inspected Hy4/Gemma kernels have SM80-friendly paths or fallbacks.
 2. Trace `DecMoe::vram`'s positive-kind selector; the inspected `dm_init` sets it to -1, so do not assume the TMA VRAM kernel is active in the default verifier.
 3. Finish FP8 and QSA/MLA non-TMA alternative coverage by exact shape and format.
-4. Map the current Qwen model shape table (Flash-Next, 35B-A3B and other supported shapes) to each Ada replacement kernel and identify unsupported combinations explicitly.
+4. Map the current Qwen model shapes separately: Flash-Next (`kFlash`), Qwen4-35B-A3B (`kA3b`) and the compiled Qwen4-MoE geometry (`kMoe`). Trace each shape-specific kernel instantiation, caller and launch contract to its Ada replacement; do not transfer a result between shapes.
 5. Record per-kernel shared-memory, block/cluster geometry, numerical reduction-order and capture constraints for the eventual Phase 1 design.
 6. Link the final feature results into P0-05 quantization, P0-06 attention/KV, P0-07 MoE, P0-08 memory and P0-09 model compatibility.
 
