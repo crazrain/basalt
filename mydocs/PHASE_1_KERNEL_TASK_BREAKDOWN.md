@@ -539,7 +539,7 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in p
 - Server mode refuses to start without an expert profile. The default path resolves the profile under the install root; --expert-profile can override it.
 - The automatic GPU expert cache uses measured free VRAM less the multi-component reserve, divides by the profile-aligned expert slot stride and caps the slot count by the loaded profile's ranked-pair count (`cache_size.cpp:86-205`).
 - The resident RAM planner uses container-aware available/pinnable memory, requested headroom and pin tracking, and includes the expert complement, swap spares, file cache, CPU topology and cgroup quota (`resident_plan.cpp:216-290`).
-- A3B IQ4_NL PLE rows are 72 bytes at width 128 (`ngram.cpp:250-337`). The Direct row-cache API defaults to 1,048,576 rows and 256 in-flight requests (`ngram.hpp:133-140`); RAM mode stages the full table rather than only the cache (`ngram.cpp:343-377`). The Qwen4Exp option defaults match these values (`options.hpp:20-22`), but the adapter-to-open binding is an explicit follow-up item.
+- A3B IQ4_NL PLE rows are 72 bytes at width 128 (`ngram.cpp:250-337`). The actual A3B loader in `load/vision.cpp:37-58` maps `--ple-io`, `ple_row_cache` and `ple_inflight` into `PleIoOptions` and calls `PleTable::open`; it sets 40 ms / 60 s SSD keepalive only for Direct mode and locks the full table in RAM mode (`vision.cpp:42-82`).
 - QSA KV 1M fully resident FP16 K/V alone is 20 GiB; INT8 K/V alone is 10.3125 GiB across 10 A3B QSA layers. This excludes indexer and runtime state.
 
 **Implementation / integration intent:**
@@ -548,7 +548,7 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in p
 3. Keep the existing automatic expert cache policy initially. Do not replace it with an invented 24 GB fixed quota. Add startup telemetry for every source formula input and computed slot count.
 4. Verify the expert slot stride used by the profile, cache-size numerator and ExpertCache allocation are identical, including 256-byte padding.
 5. Verify resident_plan uses container-aware available_memory / pinnable_memory, respects resident_headroom, ram_reserve and pin-tracking cost, and accounts for all nonresident expert bytes.
-6. Record the Direct PLE reader's actual A3B row count and cache capacity. Compare Direct vs RAM in independent runs; do not hold both table modes in a single measurement.
+6. Record the Direct PLE reader's actual A3B row count and cache capacity from the production call in `load/vision.cpp`; confirm its log and row-reader telemetry agree with the selected `PleIoOptions`. Compare Direct vs RAM in independent runs; do not hold both table modes in a single measurement.
 7. Add an A3B KV configuration report for context 8K/32K/128K/262K/1M and FP16/INT8, clearly separating K/V payload floor from indexer/state/scratch/session allocations.
 8. Keep the first acceptance at one slot and conservative context. Add long context only after pinned RAM, VRAM, PCIe and PLE costs are measured.
 
@@ -557,7 +557,7 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in p
 - Profile shape validates against 40 layers and 256 experts.
 - One-run report reproduces the cache formula from measured free_vram, reserve components and slot stride.
 - RAM planner output shows available/pinnable RAM and protected headroom; it does not treat the full 96 GB physical total as free.
-- Direct PLE reports 72-byte IQ4_NL rows and its actual row-cache occupancy; RAM PLE reports full table committed/locked bytes.
+- Direct PLE reports 72-byte IQ4_NL rows, 1M-row cache configuration, 256 max inflight and actual row-cache occupancy; RAM PLE reports full table committed/locked bytes and verifies pio.lock/locked state.
 - FP16 and INT8 KV reports match the source formulas and add indexer/state/session bytes separately.
 - No “fits on 24 GB” or “fits in 96 GB” claim is made without an actual end-to-end allocation and serving run.
 
