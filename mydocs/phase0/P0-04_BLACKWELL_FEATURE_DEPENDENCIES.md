@@ -294,3 +294,57 @@ This section is tied to source baseline `03e897d4d5534075733607eddce2e04832d4c21
 5. Measure quality and performance for MMQ Q8_1 prefill and grouped DP4A decode against the same standard A3B pack.
 
 This decision **does not** claim that all NVFP4 paths are already SM89-compatible. It means the data format is in scope, the prefill MMQ route is the first Ada candidate, the direct Blackwell FP4 optimization is deferred, and decode remains an explicit verification item.
+
+
+## 3.14 Qwen4-35B-A3B: actual HC, QSA, Dense and GDN call-site reconciliation
+
+**Scope:** this subsection narrows the generic kernel findings above to the first target `kA3b` (`n_embd=2048`). Where this subsection disagrees with a generic Qwen/Flash observation, use the A3B call-site and shape gate below for the first release. Source baseline remains `03e897d4d5534075733607eddce2e04832d4c213`.
+
+### F04-A3B-01 — Dense INT8 row projections have an existing Ada candidate
+
+- **Status:** LIKELY fallback for the A3B pack; every individual projection still needs geometry closure.
+- **Sources:** `include/basalt/kernels/native_mmvq.hpp:74-78`; `src/models/qwen4exp/kernels/dense_tc.cu:1538-1548,1600-1615,1685-1710`; `src/models/qwen4exp/kernels/dense_sk.cu:1-4,31-38,403-408`.
+- **Observed:** the A3B pack's dense INT8 row representation maps to `kNativeI8Row`. `dense_tc()` chooses `dense_sk()` before its Dense TC launcher when `dense_sk_supported()` passes. The pair API does the same when both matrices use `kNativeI8Row`.
+- **Eligibility:** `dense_sk_supported` requires `n_in` 2048 or 4096, `n_out` divisible by eight, 16-byte weight alignment, 4-byte activation alignment, and supported column count. Its A3B 2048-wide kernel performs Q8_1 × INT8 using `dp4a`, not SM90 TMA/cluster operations.
+- **Implication:** do not implement a new dense algorithm before exercising this existing fallback. For each A3B projection, record actual input/output width, pointer alignment, format, and dispatch result. If any mandatory projection misses the predicate, its current `dense_tc` fallback may reach an SM90-only body / lower-architecture trap. The generic support predicate is not a hardware capability check.
+
+### F04-A3B-02 — The QSA half-query TMA projection is not selected for A3B
+
+- **Status:** NOT AN A3B BLOCKER; remains relevant to the separate Flash-Next shape.
+- **Sources:** `src/models/qwen4exp/decode/verify/record_qsa.cpp:93-105`; `src/models/qwen4exp/kernels/qsa_mid.cu:16-120,132-208`; model shape `kA3b` has `N=2048`.
+- **Observed:** `record_qsa.cpp` sets `qhalf` only when `N == 2560` and `qsa_qproj_half_supported(...)` passes. A3B has `N=2048`, so it uses the regular `dense_proj` route for the Q projection, as well as regular dense projections for K/V. The SM90+ TMA/mbarrier implementation therefore is not the A3B query-projection route.
+- **Implication:** remove the A3B-wide blocker label from this particular fused projection. Keep an independent `kFlash` audit; do not transfer A3B's non-selection to Flash-Next.
+
+### F04-A3B-03 — A3B HC FP8 avoids TMA for its one-token path but uses a Blackwell block-scaled FP8 MMA
+
+- **Status:** CONFIRMED mandatory SM89 gap for the standard A3B pack.
+- **Sources:** `src/models/qwen4exp/kernels/gr.cu:68-91`; `src/models/qwen4exp/kernels/fused_gr.cu:48-78`; `src/models/qwen4exp/kernels/hc_fp8_mix.cu:624-650,740-765,852-885,940-978`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`.
+- **Observed dispatch:** the standard 2048-wide A3B pack's FP8 row weights are detected by `hc_fp8_mix_has()`. Both normal `gr_read()` and A3B `fused_gr` route to `hc_fp8_mix_read()`. The A3B fused wrapper explicitly sets `T=1`; its multi-token wrapper loops and calls the same T=1 function per token.
+- **Observed copy route:** `hc_fp8_mix_read()` chooses `launch_stream()` for `T <= 2`; A3B's T=1 route therefore avoids the `down_small` TMA encoded-segment path used for wider windows.
+- **Observed instruction:** the stream kernel still calls `mma_fp8_e4m3()`, whose inline PTX is `mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X...`. This is the Blackwell block-scaled FP8 instruction form. It is not equivalent to the standard per-tensor E4M3 `mma.sync` form supported by Ada.
+- **Implication:** SM89 needs a dedicated standard-FP8 MMA implementation (or an explicitly measured dequantized fallback) that preserves the per-segment/row scale placement and accumulation order. Merely bypassing TMA is insufficient. The standard A3B pack must remain supported; do not make HC FP8 an optional feature.
+
+### F04-A3B-04 — HC fused and HC8 are distinct from the standard A3B FP8 route
+
+- **Status:** CONFIRMED boundaries; optional fallback coverage remains unresolved.
+- **Sources:** `src/models/qwen4exp/kernels/hc_fused.cu:1663-1684,1812-1814,1903-1914`; `src/models/qwen4exp/kernels/mid_chain.cu:645-658,696-714`; `src/models/qwen4exp/kernels/hc8_gr.cu:300-385`; `src/models/qwen4exp/kernels/gr.cu:68-108`.
+- **Observed:** the fused HC device probe accepts only `major == 12`; the persistent fused/mid-chain initialization therefore rejects SM89 and logs that unfused kernels run. The standard A3B FP8 path takes `hc_fp8_mix` before the HC8 path. If an alternate A3B pack or missing FP8 registration reaches HC8, its down kernel uses clusters and is not a safe Ada fallback.
+- **Implication:** keep Blackwell fused HC disabled on SM89, and fix the standard HC FP8 arithmetic path independently. Treat HC8's cluster route as an alternate-pack / fallback risk that needs its own capability gate or block-local replacement; do not claim it is the standard A3B FP8 route.
+
+### F04-A3B-05 — GDN recurrence wrappers do not automatically select the split implementation below SM90
+
+- **Status:** CONFIRMED source-level dispatch gap; SM89 compile/link and call behavior requires build-time verification after authorization.
+- **Sources:** `src/kernels/cuda/gdn_window.cu:199-210,490-506,543-550,850-942`; `src/models/qwen4exp/decode/verify/record_gdn.cpp:45-190`.
+- **Observed device guards:** below SM90, `DM_REC_NO_CLUSTERS=1`; the clustered `rec_kernel` and `rec_seg_kernel` definitions are excluded. The ordinary `rec_split_kernel` and `rec_split_seg_kernel` implementations are retained and use CTA-local `cp.async`.
+- **Observed host dispatch:** `dec_gdn_rec()` still selects `RecK`; `dec_gdn_rec_seg()` still selects `SegK`. Separate `dec_gdn_rec_split()` and `dec_gdn_rec_seg_split()` APIs exist, but `record_gdn.cpp` calls them only in specific fork / in-place branches. Its normal recurrence lambda calls `dec_gdn_rec` or `dec_gdn_rec_seg`.
+- **Implication:** an SM89 build/runtime path must route all A3B recurrence modes to the split APIs (including segmented verify), or provide an Ada-specific dispatcher that chooses split kernels before launch. It is not enough that split kernels exist. Validate state progression and tree/window behavior against the clustered reference.
+
+### A3B-specific acceptance checklist
+
+- [ ] Enumerate all A3B INT8-row projections and prove each satisfies `dense_sk_supported`; any exception has an Ada implementation.
+- [ ] Ensure `dense_tc` / `dense_tc_pair` cannot fall through to SM90-only device bodies on SM89.
+- [ ] Verify QSA A3B uses regular 2048-wide dense projection and does not select `qsa_qproj_half`.
+- [ ] Replace HC FP8 block-scaled MMA with Ada per-tensor FP8 MMA or a separately validated fallback; compare raw dots and scaled results.
+- [ ] Prove A3B T=1 HC FP8 stays on the non-TMA route, and capability-guard any wider TMA route if it can become reachable.
+- [ ] Audit all GDN callers so non-segmented and segmented SM89 paths choose split recurrence kernels.
+- [ ] Verify persistent GDN/HC fusion remains disabled on SM89 and every unfused stage is safe.
