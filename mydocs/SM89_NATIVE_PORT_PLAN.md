@@ -93,8 +93,8 @@ The first SM89 target is the **Qwen4-Exp execution family**, represented by two 
 
 | Track | Model identity and release position | Current Basalt identity | SM89 role |
 |---|---|---|---|
-| A — established baseline | **Qwen3.8-Flash-Next**, released 2026-08-26 as an early architecture preview for Qwen4 | Model registry lists it separately with architecture ID `qwen4exp`; shape `kFlash` | Required baseline and compatibility track. Its SM89 result does not prove Qwen4-35B-A3B support. |
-| B — newest model integration | **Qwen4-35B-A3B**, official release 2026-12-04; Basalt 0.7.0 lists it as joining on 2026-12-05, followed by 0.7.1 fixes on 2026-12-06 | Listed as a separate model, also using internal architecture ID `qwen4exp`; shape `kA3b`; Qwen4 tokenizer/chat protocol and model-specific multimodal/pack paths | Required newest-model track. Audit its own shape-specific kernels, loader, tokenizer, PLE, MoE, KV, vision/video and drafter contracts independently. |
+| **1 — primary target** | **Qwen4-35B-A3B**, official release 2026-12-04; Basalt 0.7.0 lists it as joining on 2026-12-05, followed by 0.7.1 fixes on 2026-12-06 | Listed separately with internal architecture ID `qwen4exp`; shape `kA3b`; Qwen4 tokenizer/chat protocol and model-specific multimodal/pack paths | **First implementation and acceptance priority.** Audit its shape-specific kernels, loader, tokenizer, PLE, MoE, KV, vision/video and drafter contracts first. |
+| **2 — secondary compatibility track** | **Qwen3.8-Flash-Next**, released 2026-08-26 as an early architecture preview for Qwen4 | Model registry lists it separately with architecture ID `qwen4exp`; shape `kFlash` | **Second priority.** Use as a shared-engine comparison and regression/reference track; it must not block beginning the Qwen4-35B-A3B work. |
 
 ### 5.1 What is shared, and what is not
 
@@ -115,8 +115,8 @@ The current source shape table contains `kFlash`, `kMoe` and `kA3b`. `kMoe` is a
 
 ### 5.2 Initial acceptance boundary
 
-- **Required SM89 model tracks:** Qwen3.8-Flash-Next (`kFlash`) and Qwen4-35B-A3B (`kA3b`), with independent pass/fail evidence for each.
-- **Sequencing:** retain Flash-Next as the earlier shared-engine baseline; prioritize a separate A3B differential audit because Qwen4-35B-A3B is the newest model integration.
+- **Required SM89 model tracks:** Qwen4-35B-A3B (`kA3b`) first, then Qwen3.8-Flash-Next (`kFlash`); each requires independent pass/fail evidence.
+- **Sequencing:** start the A3B-specific loader, format, kernel and runtime audit immediately. Reuse shared `qwen4exp` work where proven, and use Flash-Next as a secondary comparison/regression track. Flash-Next completion is not a prerequisite for A3B.
 - **Primary GPU:** NVIDIA Ada SM89, including RTX 4090; existing SM120/SM121 behavior must remain unchanged.
 - **Initial execution milestone:** language/text inference. Qwen4-35B-A3B's image/video paths and any Flash-Next multimodal paths are tracked as separate capability gates; text-path support must not be described as full multimodal support.
 - **Drafting:** MTP/DFlash2 are acceleration paths. Their deferral is allowed only after a normal decode path is shown to work and the checkpoint contract is respected.
@@ -126,8 +126,8 @@ The current source shape table contains `kFlash`, `kMoe` and `kA3b`. `kMoe` is a
 
 | Model / family | Phase 0 / initial SM89 disposition | Rule |
 |---|---|---|
-| Qwen3.8-Flash-Next (`qwen4exp`, `kFlash`) | **REQUIRED BASELINE TRACK** | Map and validate its existing shape and all mandatory paths independently. |
-| Qwen4-35B-A3B (`qwen4exp`, `kA3b`) | **REQUIRED NEWEST-MODEL TRACK** | Treat as a distinct model integration, not a renamed Flash-Next checkpoint. Audit the new A3B-specific paths. |
+| Qwen4-35B-A3B (`qwen4exp`, `kA3b`) | **P1 — FIRST PRIORITY** | Treat as a distinct model integration, not a renamed Flash-Next checkpoint. Complete its own shape-specific loader, kernels and runtime path first. |
+| Qwen3.8-Flash-Next (`qwen4exp`, `kFlash`) | **P2 — SECOND PRIORITY / COMPARISON** | Map and validate its shape independently; use it to compare shared paths and protect against regressions. It does not gate starting A3B work. |
 | Qwen4-MoE / `kMoe` geometry and other Qwen4 checkpoints | SEPARATE REVIEW | A compiled shape alone does not establish a selected checkpoint, supported pack or acceptance target. |
 | GLM-5.3-Flash | **EXCLUDED — confirmed decision** | Do not spend first-port implementation or validation effort on this model. Existing findings remain archived evidence only. |
 | DeepSeek-V4.1 | **EXCLUDED — confirmed decision** | Same boundary as GLM; keep its model-specific kernels outside the first-port critical path. |
