@@ -98,7 +98,7 @@ The multi-token dispatcher maintains per-window expert IDs and groups, schedules
 
 ## 5. Shared expert and dense projection paths
 
-The shared expert is part of every A3B MoE layer, but it is **not** another routed NVFP4 expert. Its matrices are stored in the standard pack's dense_i8 section for prompt and decode. Its execution is distinct from both routed-expert MMQ/grouped kernels and the ordinary Dense-SK projection wrapper.
+The shared expert is part of every A3B MoE layer, but it is **not** another routed NVFP4 expert. Its gate/up/down matrices are included in the standard pack's dense_i8 section, which is the only copy of those dense projections. The loader registers these rows as kNativeI8Row; prompt and decode consume the same stored codes/scales through different kernel families.
 
 ### 5.1 Prompt shared expert
 
@@ -110,15 +110,16 @@ The shared expert is part of every A3B MoE layer, but it is **not** another rout
 ### 5.2 Single-token decode shared expert
 
 - **Caller:** src/models/qwen4exp/decode/layer.cpp:338-365, function moe_shared().
-- It reads ffn_gate_inp_shexp, ffn_gate_shexp, ffn_up_shexp and ffn_down_shexp, quantizes the input activation to Q8_1/Q8_0 views, and calls shared_expert().
-- src/models/qwen4exp/kernels/shared_expert.cu:205-303 dispatches the native gate/up/down formats. For the down product it quantizes the SwiGLU intermediate to the activation format required by the native down kernel, then calls native_mmvq() when the native representation is supported.
-- This is an existing Q8_1/native-MMVQ route for the K=512 down product. It is not Dense-SK and must not be sent to the routed NVFP4 expert kernel.
+- The loader removes GGUF source tensors for projections represented by dense_i8 (model.cpp:86-102), then dense_i8.cpp:11-49 loads INT8 codes/FP32 row scales and registers the projection as kNativeI8Row.
+- shared_expert.cu:205-303 uses native_mmvq() for native gate/up and the swiglu_down() helper for down. The helper selects native_i8row_swiglu_down() when native_i8row_swiglu_down_supported(K=512,T=1) passes (line 109); otherwise it quantizes the SwiGLU intermediate to Q8_1 and calls native_mmvq() with the same kNativeI8Row down weights (lines 113-114).
+- **SM89 requirement:** validate both the I8Row SwiGLU-down predicate and its Q8_1/native-MMVQ fallback. This standard-pack path is not Dense-SK and not a GGUF legacy-format fallback.
 
 ### 5.3 Multi-token verify shared expert
 
 - **Caller:** src/models/qwen4exp/decode/verify/record_layer.cpp:467-489.
-- The verifier dispatches shared_expert_multi() or shared_expert_multi_rows() for the shared matrices; the implementation in shared_expert.cu:118-194 quantizes the input rows to Q8_1, calculates gate/up with native_mmvq() (or its row specialization), then uses swiglu_down() for the K=512 down matrix.
-- **SM89 requirement:** verify both ordinary single-token and multi-token paths on the primary Ada device. Preserve the per-layer format differences; the shared expert does not have a single homogeneous gate/up/down quantization family across all layers.
+- For the standard dense_i8 pack, shared_expert_multi() and shared_expert_multi_rows() receive kNativeI8Row gate/up/down weights.
+- shared_expert.cu:142-147 and 179-185 selects native_i8row_mmvq_multi() for gate/up when both are I8Row. The down helper uses native_i8row_swiglu_down() when its shape/window predicate passes, otherwise Q8_1 quantization plus native_mmvq().
+- **SM89 requirement:** validate ordinary multi-token and multi-row paths, including row ordering, launch limits, pointer alignment and scale application.
 
 ### 5.4 Keep three expert families separate
 
@@ -126,11 +127,11 @@ The shared expert is part of every A3B MoE layer, but it is **not** another rout
 |---|---|---|---|
 | Routed experts, prompt | NVFP4, A3B 2048×512 | Q8_1 + INT8 MMQ; direct FP4 path may be selected today | Force MMQ on SM89; preserve NVFP4 tail |
 | Routed experts, decode/verify | NVFP4, A3B 2048×512 | native_expert_grouped, Q8_1 + DP4A | Validate grouped kernels and DecMoe::vram=-1 dispatch |
-| Shared expert, prompt | dense_i8 rows; gate/up 2048→512, down 512→2048 | dense_proj → Gemm::i8_multi | PH1-18 Ada prompt INT8 path must cover K=512 |
-| Shared expert, single-token decode | Native legacy formats; Shape.ff=512 | shared_expert → Q8_1/native MMVQ | Validate existing native-MMVQ format kernels on SM89 |
-| Shared expert, multi-token verify | Native legacy formats; Shape.ff=512 | shared_expert_multi / _rows → native MMVQ | Validate row/multi-token kernels and scale order on SM89 |
+| Shared expert, prompt | dense_i8 / kNativeI8Row; gate/up K=2048→512, down K=512→2048 | dense_proj → Gemm::i8_multi | PH1-18 Ada prompt INT8 path must cover K=512 |
+| Shared expert, single-token decode | dense_i8 / kNativeI8Row; Shape.ff=512 | shared_expert → native_mmvq gate/up + I8Row SwiGLU down or Q8_1 MMQ fallback | Validate I8Row down predicate and fallback on SM89 |
+| Shared expert, multi-token verify | dense_i8 / kNativeI8Row; Shape.ff=512 | shared_expert_multi / _rows → I8Row gate/up and I8Row SwiGLU down/Q8_1 MMQ fallback | Validate row/multi-token windows and scale order on SM89 |
 
-Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's dense/native formats. Do not assume the same fallback or performance path covers prompt, single-token decode and multi-token verify.
+Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's dense_i8 representation. Do not assume the same fallback or performance path covers prompt, single-token decode and multi-token verify.
 
 ## 6. SM89 MoE work breakdown
 
@@ -167,10 +168,11 @@ Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's d
 - [ ] Confirm A3B NVFP4 GPU templates and instruction/resource requirements.
 - [ ] Confirm MMQ prefill path retains expert scale-tail semantics.
 - [ ] Confirm CPU fallback uses the same pack and provides measurable tier reporting.
-- [ ] Confirm A3B shared-expert prompt uses the standard dense_i8 section and PH1-18's K=512 no-TMA INT8 path.
-- [ ] Confirm single-token decode calls shared_expert() and uses native-MMVQ for K=512 down.
-- [ ] Confirm multi-token verify calls shared_expert_multi() / _rows; validate per-layer gate/up/down format differences and Q8_1 scaling.
-- [ ] Keep shared-expert format/storage and arithmetic distinct from routed NVFP4 expert blobs and Dense-SK's K=2048/4096 path.
+- [ ] Confirm A3B shared-expert gate/up/down all register as kNativeI8Row from the standard dense_i8 section.
+- [ ] Confirm prompt uses dense_proj/Gemm::i8_multi for gate/up and K=512 down; test the PH1-18 no-TMA path.
+- [ ] Confirm single-token decode selects native_mmvq gate/up and the I8Row SwiGLU-down predicate, retaining the Q8_1/native-MMVQ fallback.
+- [ ] Confirm multi-token verify selects native_i8row_mmvq_multi for gate/up and the I8Row/Q8_1-MMVQ down branch; validate row ordering and chunk limits.
+- [ ] Keep shared-expert dense_i8 representation and arithmetic distinct from routed NVFP4 expert blobs and Dense-SK's K=2048/4096 path.
 - [ ] Record correctness and performance evidence after implementation authorization.
 
 ## 9. Evidence boundary
