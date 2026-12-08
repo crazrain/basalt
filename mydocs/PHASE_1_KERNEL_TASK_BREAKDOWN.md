@@ -302,9 +302,10 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 4. Keep QSA TF32/BF16 scoring on the compute-capability-major>=8 path where shared-memory opt-in succeeds; exercise the generic score fallback as a separate case.
 5. Trace sparse block scoring/top-k, selected KV block resolution, gather and attention for prompt, decode and verify.
 6. Keep indexer state distinct from the value KV cache; validate indexer keys, block IDs, tie-breaking/order and sparse metadata.
-7. Establish FP16 KV as correctness baseline, then INT8 KV as the first compressed target.
-8. Keep the experimental Q4/K8V5 branches out of mandatory acceptance unless the standard A3B path selects them.
-9. Stage long contexts only after memory and sparse-KV costs are measured.
+7. Establish FP16 KV as correctness baseline, then INT8 KV as the first compressed target; Q8 group size is 64 with FP16 scales.
+8. Treat QSA mode 0 as fully VRAM resident and mode 1 as explicit pinned-host streaming; mode 1 keeps a full host mirror and resolves misses into a bounded VRAM window with ordinary 16-byte uint4 copy kernels.
+9. Keep experimental Q4/K8V5 and ring mode out of mandatory acceptance unless the standard A3B path selects them.
+10. Stage long contexts only after memory and sparse-KV costs are measured. Across the 10 QSA layers, K/V-only floors are 20,480 B/token for FP16 and 10,560 B/token for INT8; 1M full-resident FP16 is not a target for the 24 GB card.
 
 **Acceptance:**
 - A3B never selects the `N==2560` QSA half-query TMA route.
@@ -313,6 +314,8 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 - QSA selected block IDs, KV append/resolve/gather results and attention outputs pass parity.
 - Prompt→decode, chunked prompt→decode, verify→commit and session reset pass at conservative context.
 - FP16 and INT8 KV each have independent correctness and memory evidence.
+- K/V-only bytes agree with the source-derived floors: 20,480 B/token FP16 or 10,560 B/token INT8 across all A3B QSA layers.
+- Mode 0 full residency and mode 1 pinned-host streaming are measured separately; mode 1 reports host pinned bytes, VRAM slots, page misses, PCIe copy bytes and latency.
 
 ### PH1-09 — A3B loader, PLE, embedding and output head
 
@@ -412,6 +415,8 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
 | `qsa_qproj_half` with `N==2560` | PH1-08/12 | Not selected by A3B (N=2048); separate kFlash gate |
 | `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
+| `kv_append_step` / `kv_append_q8_step` and `kv_gather_step` / `kv_gather_q8_step` | PH1-08 | Ordinary page append/gather; Q8 path stores 64-value FP16 scales and gathers to FP16 scratch |
+| `kv_stream_resolve` / `copy_kernel` | PH1-08/10 | Explicit mode-1 pinned-host streaming; validate slot selection, 16-byte uint4 copies and miss counters on SM89 |
 | `gdn_gating_proj_kernel` in shared `dense_ops.cu` | PH1-01/02 build audit | Cluster-dimension kernel with no visible wrapper capability check; no A3B caller located, but shared-TU SM89 compilation and other-model callers must be verified |
 | `hc_fp8_read/place` / `DenseI8::place` | PH1-09 | Retain standard pack sections |
 | expert dispatch / residency plan | PH1-07/10 | Correct tier movement and explicit accounting |
