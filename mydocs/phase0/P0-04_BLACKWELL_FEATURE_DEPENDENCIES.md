@@ -476,3 +476,25 @@ Official architecture references:
 - [PTX ISA 9.5 — warp-level MMA target notes](https://docs.nvidia.com/cuda/parallel-thread-execution/): `.e4m3` / `.e5m2` alternate floating-point MMA requires `sm_89`; `.kind` / `.block_scale` qualifiers require `sm_120a` (with the native `mxf4nvf4` / `mxf4` forms explicitly limited to `sm_120a` and `sm_121a`). This distinction is why standard per-tensor FP8 MMA remains an Ada candidate while the current block-scaled FP8/NVFP4 instructions do not.
 - [PTX ISA 9.5 — fence and mbarrier target notes](https://docs.nvidia.com/cuda/parallel-thread-execution/): `.cluster` scope and `.op_restrict` on `fence` require `sm_90`; `mbarrier.init.shared::cta` itself requires `sm_80`.
 - [CUDA compute capability table](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html): CC 8.9 supports at most 99 KiB opt-in shared memory per block.
+
+
+## 3.15 GDN prompt uses CTA-local mbarriers but emits an SM90-only cluster fence
+
+- **Status:** CONFIRMED SM89 compile/dispatch blocker for the mandatory A3B prompt recurrence.
+- **Sources:** `src/kernels/cuda/gdn_prompt.cu:276-300,473-495,648-688,726-766`; `src/models/qwen4exp/prefill/gdn.cpp:21-55`.
+- **Observed:** `ChunkShared` stores `full[]` and `empty[]` in the kernel's dynamic shared memory. `mbar_init()` uses `mbarrier.init.shared::cta.b64`. Only thread 0 initializes the barriers; all producer and consumer warps are in that same CTA. The kernel then unconditionally emits `fence.mbarrier_init.release.cluster`, followed by `__syncthreads()`.
+- **Architecture rule:** PTX specifies `mbarrier.init.shared::cta` for SM80+ and provides a CTA-local sequence followed by `bar.sync`. PTX ISA target requirements identify `.cluster` scope and release/acquire fence qualifiers as SM90+.
+- **A3B call:** `Prefill::Run::Chunk::gdn` invokes `gdn_recurrence_bf16`, whose BF16 specialization reaches the same `gdn_chunk_kernel`.
+- **Implication:** the unconditional cluster fence is not justified by the CTA-local barrier ownership and will block the SM89 code object. Preserve the CTA barrier after initialization and verify its ordering; do not introduce cluster barrier semantics for this kernel.
+- **Test gap:** the existing `gdn_chunk_parity.cu` `run_new()` calls the FP32 `gdn_recurrence` overload. It provides valuable algorithm/state coverage but does not prove the BF16 A3B entrypoint selected by prefill.
+- **Required proof:** compile and test the real BF16 entrypoint on SM89, compare output/state/history against reference, test partial/split chunks and run synccheck/racecheck.
+
+## 3.16 A3B QSA prompt-union is an Ada candidate with a missing direct parity test
+
+- **Status:** LIKELY SM89-compatible implementation; production call/shape coverage is source-confirmed, exact physical path and fallback correctness remain to be tested.
+- **Sources:** `src/models/qwen4exp/prefill/qsa.cpp:245-282`; `src/models/qwen4exp/kernels/qsa_prompt_union.cu:1-15,84-114,950-1003`; `src/models/qwen4exp/kernels/qsa_prompt_attn.cu:48-55`; `src/models/qwen4exp/kernels/qsa_select.cu:844-875,911-975,1316-1422`.
+- **Observed:** the A3B 16-query-head prompt path attempts the union kernel under its KV-format and rotation gates before ordinary per-query fallback. The union TU uses `cp.async` and standard FP16 `mma.sync`; the inspected file contains no TMA or Cluster instructions. It groups eight adjacent queries, builds a deterministic block union, and sends oversized unions to split-D per-query execution.
+- **Selector distinction:** QSA decode top-k's cluster implementation is separately compiled only at SM90+; the ordinary register/wide CTA kernels are selected for older targets. Do not confuse that selector's Cluster fallback with the independent prompt-union kernel.
+- **Test gap:** existing `qsa_prompt_attn_parity.cpp` checks the per-query batch kernel, not the union kernel, split-D route or resource-refusal fallback.
+- **Implication:** the union path is a strong Ada candidate, but the active A3B prefill branch, output and fallback behavior need direct parity coverage before the QSA subsystem is accepted.
+
