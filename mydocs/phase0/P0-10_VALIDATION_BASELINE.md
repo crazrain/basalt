@@ -204,7 +204,7 @@ The current `i8_gemm_epilogue_test` is linked to Blackwell A-variant `prefill_i8
 
 - Confirm the A3B profile file qwen4exp-40x256.prof is present in the packaged release and resolved automatically by --serve.
 - Capture the full cache-sizing inputs and result; do not present the 24 GB VRAM / 96 GB RAM hardware inventory as available capacity.
-- Validate A3B IQ4_NL PLE row size and 1,048,576-row Direct reader cache; report actual table row count and occupancy.
+- Validate the production A3B PLE call path in `load/vision.cpp`: 72-byte IQ4_NL rows, 1,048,576-row Direct reader cache, 256 max inflight, 40 ms/60 s SSD keepalive; report actual table row count and occupancy. Verify RAM mode locks/stages the full table.
 - Measure PLE Direct and RAM modes separately; report full-table RAM commitment only for the RAM mode.
 - Report KV payload floor separately from QSA indexer state, RoPE, sessions, scratch and host mirror.
 - Include container-aware available/pinnable RAM and configured resident headroom in every result.
