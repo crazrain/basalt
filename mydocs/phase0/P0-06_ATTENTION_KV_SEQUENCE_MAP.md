@@ -59,6 +59,40 @@ Primary locators: `src/models/qwen4exp/decode/layer.cpp:184-244`; `src/models/qw
 | GDN projection and state | QKV/gate/output are dense projections followed by recurrence and state update | **PARTIAL** | Close dense-SK projection predicates and split recurrence; validate state parity |
 | KV cache lifecycle | FP16 and INT8 model-supported KV paths | **PARTIAL** | Map append/resolve/gather/attend and verify state update/reset |
 
+
+
+## 3.1 A3B-specific QSA architecture and dispatch findings
+
+**Status:** source-mapped Ada candidate; physical SM89 parity and KV lifecycle remain open.  
+**Sources:** `src/models/qwen4exp/prefill/qsa.cpp:138-198`; `src/models/qwen4exp/decode/layer.cpp:1290-1342`; `src/models/qwen4exp/kernels/qsa_select.cu:1207-1245,1330-1415`; `qsa_prompt_attn.cu:28-70`; `qsa_decode_attn.cu:27-70`; `qsa_dec_fused.cu:40-80`; `qsa_prompt_attn_body.inc:1-25,460-490`.
+
+### Projection and shape routing
+
+A3B has `N=2048), so its QSA query/key/value projections use regular `dense_proj`. The optional `qsa_qproj_half` path is selected only when `N==2560`; this SM90+ TMA/mbarrier kernel is therefore not part of the A3B call path. A3B Q/K/V dense INT8-row projections use the Dense-SK candidate from P0-04/P0-05.
+
+The prompt and decode attention wrappers route `kA3bShape` to the `q4_moe` attention body because A3B's query-head count matches that variant. The body uses ordinary FP16 `mma.sync.m16n8k16` and `cp.async` staging. The fused decode helper routes A3B to `q4_flash` only for the matching indexer-dimension specialization; its static assertion covers the indexer dimension, not all Flash-Next model geometry.
+
+### Block-score and top-k selection
+
+- `tc_device_ok()` queries the active device and accepts compute-capability major `>=8`. It enables the scorer's dynamic shared-memory size before returning true. The TF32 scorer and BF16 scorer are therefore source-eligible on SM89, subject to the device's shared-memory opt-in succeeding.
+- Prompt selection tries the BF16 scorer first, optionally the two-pass scorer, then TF32, then the generic block-score kernel. Failure of one optimized scorer does not require a Blackwell-only path.
+- Decode top-k attempts a clustered implementation only for small query counts. The host gate requires major `>=9`, PTX version `>=90`, and binary version `>=90`, as well as cluster occupancy/resource checks. SM89 returns false before launch.
+- The ordinary top-k wrapper falls back to the one-CTA reference/register/wide kernels when the cluster path declines. The clustered device body is compiled only under `__CUDA_ARCH__ >= 900`; lower device code contains a trap stub, but the matching host gate prevents it from being launched.
+
+### A3B QSA disposition
+
+No new cluster/top-k or attention kernel is indicated for the first A3B SM89 port. Keep the regular projection, TF32/BF16/generic block-score selection, non-cluster top-k fallback and ordinary FP16/async-copy attention.
+
+Required proof during implementation:
+1. Assert that SM89 top-k takes the non-cluster path for one-token decode and that no cluster launch is attempted.
+2. Compare selected block IDs, tie-breaking and order, not just final attention output.
+3. Compare prompt-union attention and decode attention outputs at A3B geometry.
+4. Validate the complete KV lifecycle—append, selected-block resolve, gather, attention, state commit and reset—for FP16 and INT8 KV.
+5. Verify that the A3B shape dispatch uses the intended `q4_moe` head geometry and the dedicated matching indexer specialization only where its dimension assertion holds.
+
+The QSA architecture finding is source-level compatibility, not physical RTX 4090 validation.
+
+
 ## 4. KV-cache contract
 
 The Qwen4-35B-A3B model page accepts FP16 and INT8 KV; its documented recommendation is INT8. The pack's precision page reports a paired comparison of `--kv int8` versus `--kv fp16` on a reference environment. That establishes model-level format intent, not SM89 execution correctness.
@@ -90,7 +124,8 @@ Primary source map:
 
 ## 6. P0-06 closure conditions
 
-- [ ] A3B-specific call sites for QSA and GDN are traced from layer driver to launch.
+- [ ] A3B QSA projection/score/top-k/attention callers are linked to their architecture gates; physical block-ID and attention parity remains pending.
+- [ ] A3B GDN normal/segmented recurrence callers are traced through every verify branch and split-kernel selection.
 - [ ] Every SM90+/SM120-only kernel has a concrete SM89 replacement or an explicitly excluded optional feature.
 - [ ] The fallback predicates are architecture-aware at the public dispatch boundary.
 - [ ] FP16 and INT8 KV paths are mapped for append, resolve, gather and attend.
