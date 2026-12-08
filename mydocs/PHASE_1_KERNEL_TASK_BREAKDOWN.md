@@ -44,9 +44,9 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
 | PH1-16 | Isolate unguarded SM90 Cluster/DSM kernel definitions | PH1-01, PH1-02 | P0 | All primary SM89 TUs compile without cluster-only definitions; Blackwell variants remain available |
 | PH1-17 | A3B profile, cache and memory-tier acceptance | PH1-01, PH1-09 | P0 | Profile packaged, cache/RAM formulas observable, PLE/KV capacity measured |
-| PH1-18 | A3B prompt dense INT8 Ada GEMM and dispatch | PH1-01, PH1-02, PH1-09 | P0 | Standard dense_i8 prompt runs without TMA for all A3B projection shapes |
+| PH1-18 | A3B prompt dense INT8 Ada GEMM and dispatch | PH1-01, PH1-02, PH1-09, PH1-13 | P0 | Standard dense_i8 prompt runs without TMA for all A3B projection shapes |
 
-PH1-13 through PH1-18 were appended after deeper source tracing to preserve the already assigned PH1-01..PH1-12 identifiers. Ticket numbering is therefore not a strict implementation order; the dependency column and Section 5 implementation gate ordering are authoritative. Work items PH1-03 through PH1-09 and PH1-13 through PH1-18 may be developed in bounded branches only after PH1-01/02 establish a stable build and capability interface. PH1-13 also depends on the PH1-09 head_i8 loader contract; PH1-17 depends on PH1-09's standard pack and loader contract; PH1-18 depends on PH1-09's `dense_i8` loader contract. The merge order remains dependency-gated.
+PH1-13 through PH1-18 were appended after deeper source tracing to preserve the already assigned PH1-01..PH1-12 identifiers. Ticket numbering is therefore not a strict implementation order; the dependency column and Section 5 implementation gate ordering are authoritative. Work items PH1-03 through PH1-09 and PH1-13 through PH1-18 may be developed in bounded branches only after PH1-01/02 establish a stable build and capability interface. PH1-13 also depends on the PH1-09 head_i8 loader contract; PH1-17 depends on PH1-09's standard pack and loader contract; PH1-18 depends on PH1-09's `dense_i8` loader contract and PH1-13's shared Ada DP4A GEMV library. The merge order remains dependency-gated.
 
 ---
 
@@ -124,7 +124,7 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 - Positive tests prove standard FP8 per-tensor, INT8/DP4A and `cp.async` paths remain eligible.
 - The primary SM89 selection no longer depends on `PEER_ADA`.
 
-### PH1-03 — Dense INT8 row fallback closure
+### PH1-03 — Dense INT8 row decode fallback closure
 
 **Priority:** P0  
 **Primary files:**
@@ -137,24 +137,24 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 - `tests/models/qwen4exp/dense_i8_test.cpp`
 
 **Source facts:**
-- A3B dense projections are stored as INT8 codes plus FP32 row scales and loaded as `kNativeI8Row`.
+- A3B dense projections are stored as INT8 codes plus FP32 row scales; decode registers the row-format copy as `kNativeI8Row`. Prompt execution is a separate path handled by PH1-18.
 - `DenseI8::place()` requires input/output dimensions divisible by 128; `DenseI8::kAlign`, `codes_bytes()` and `scales_bytes()` align each tensor component to 256 bytes.
 - The A3B loader allocates the dense weight block and Q8_1 activation scratch with `cudaMalloc`.
 - `dense_tc()` / `dense_tc_pair()` select `dense_sk()` before Dense-TC for `kNativeI8Row` when the predicate passes.
 - For A3B input width 2048, the loader's 128-wide output and 256-byte pointer-alignment contract satisfies Dense-SK's output-row and weight-pointer requirements. Verify the ordinary Q8_1 window-column bound at runtime. Dense-SK performs Q8_1 × INT8 DP4A and applies the row FP32 scale.
 
 **Implementation intent:**
-1. Enumerate every A3B dense projection name and actual `(n_in,n_out,ncols)`.
+1. Enumerate every A3B **decode** dense projection name and actual `(n_in,n_out,ncols)`; keep the prompt `Gemm::i8_multi` route assigned to PH1-18.
 2. Demonstrate the INT8-row load path and confirm row scale pointer/offset semantics.
 3. Verify actual pointers for weights, second paired weight and Q8_1 activations satisfy alignment.
 4. Make SM89 explicitly select Dense-SK when all predicates pass.
-5. Confirm all mandatory A3B projections are supplied by the standard `dense_i8` section. For this pack the loader geometry/alignment contract should make Dense-SK eligible; if a tensor bypasses it or violates a predicate, return a deterministic unsupported-shape error or add a specifically validated Ada alternative. Never fall through to SM90-only Dense TC.
+5. Confirm each mandatory A3B **decode** caller has a safe route. Dense-SK covers K=2048/4096 when row/alignment/window predicates pass; it does not cover a K=512 shared-expert down projection. Trace the actual shared-expert decode caller and select a supported native-MMVQ/DP4A path or add an explicit Ada variant. Never send an ineligible K=512 projection to the SM90-only Dense TC body. The prompt INT8 route is owned by PH1-18.
 6. Keep the existing Dense TC path unchanged on SM120/SM121.
 7. Retain pair-kernel optimization only when both matrices independently satisfy the supported type and alignment contracts.
 
 **Acceptance:**
 - Machine-generated or test-logged projection matrix covers QSA, GDN, shared-expert and all other A3B INT8 projections.
-- Every standard A3B `dense_i8` projection enters `dense_sk()` through the existing wrapper; any tensor that does not is explicitly accounted for.
+- Every mandatory A3B decode projection selects Dense-SK only when its actual K/output/alignment/window predicates pass; K=512 shared-expert decode work is explicitly traced to its own safe kernel path. Prompt INT8 is verified separately under PH1-18.
 - Every row reports the selected kernel and why.
 - Tests cover aligned/misaligned pointers, output rows just inside/outside the row multiple, single and paired projections, and column boundaries.
 - SM89 path parity is checked against a reference with max abs/rel and RMS errors.
@@ -396,7 +396,7 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 
 **Implementation intent:**
 1. Preserve the standard A3B `head_i8` section and FP32 per-row scales.
-2. Separate the Ada-safe `gemv_kernel<T>` / `gemv_segmented()` implementation and the minimal plane/scale helpers it needs into an SM89-compilable TU/target. Do not compile the entire `i8_gemm.cu` TMA translation unit for SM89.
+2. Create one shared Ada-compilable DP4A GEMV library from `gemv_kernel<T>` / `gemv_segmented()` and the minimal plane/scale helpers. PH1-13 owns the extraction and the W8A8-head wrapper; PH1-18 consumes the same library for prompt dense INT8. Do not create duplicate DP4A implementations or compile the complete TMA `i8_gemm.cu` object for SM89.
 3. Provide an SM89 implementation of the short-window `gemm_segmented` API (or an explicit architecture-specific wrapper) that dispatches `T<=8` to DP4A and rejects or chunks `T>8` without entering the TMA GEMM. Avoid duplicate symbol definitions if Ada and Blackwell libraries are both linked.
 4. Make Qwen4Exp's W8A8 wrapper link the Ada GEMV implementation on SM89 while retaining the existing Blackwell `prefill_i8` GEMM/TMA path for SM120/SM121.
 5. For the initial one-slot, no-MTP/DFlash2 text-serving acceptance, route the confirmed `load/token_path.cpp:141-144` `run_head` call through `NativeHead::run` to the Ada DP4A object. Its `T=1` contract is fixed and should be asserted at the wrapper boundary.
@@ -599,7 +599,7 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 
 **Implementation intent:**
 1. Preserve the standard `dense_i8` pack bytes, activation quantization, per-token activation scale, per-row weight scale and output epilogue semantics.
-2. Extract the existing <=8-token DP4A GEMV and minimum plane/scale helpers into a separately compiled Ada object/target.
+2. Consume the shared Ada DP4A GEMV library produced by PH1-13; extend its segmented API for the prompt's multi-output/epilogue contract without duplicating the underlying kernel symbols.
 3. Provide a correctness-first long-prompt route by chunking into <=8-token DP4A windows, or add an Ada tiled INT8 Tensor Core implementation using standard `mma.sync.aligned.m16n8k32...s8` and CTA-local `cp.async`. The latter is the expected throughput path; measure before choosing the default.
 4. Preserve multi-segment outputs, split-K exact INT32 accumulation, row mapping where used, and Store/Add/StoreBF16 epilogues.
 5. Enumerate exact A3B projection K/output shapes, including shared-expert down K=512. Do not force every projection through Dense-SK.
@@ -645,7 +645,7 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 **Required test groups:**
 1. Build/architecture manifest and compiled-code audit.
 2. CPU unit tests for loaders, format metadata, dispatch policy and residency planner.
-3. Kernel parity for dense-SK, HC FP8, GDN split, NVFP4 MMQ, NVFP4 grouped decode, QSA and KV.
+3. Kernel parity for decode Dense-SK, prompt dense INT8 GEMV/INT8-MMA, HC FP8 prompt down/up/read and decode mix, GDN split, NVFP4 MMQ/grouped decode, QSA and KV.
 4. Compute Sanitizer memcheck/racecheck/synccheck/initcheck for changed mandatory kernels, where applicable.
 5. Full A3B text quality tests: fixed prompt tokens, tokenizer/chat template, greedy output, logits/KLD and PPL/top-1 where current harness supports it.
 6. One-slot serving lifecycle and memory pressure tests.
