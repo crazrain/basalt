@@ -192,3 +192,9 @@ Run identical fixtures on Blackwell and Ada implementations. Report max absolute
 - **QSA union:** current `qsa_prompt_attn_parity.cpp` does not call `qsa_prompt_attn_union`; add union, split-D and forced-resource-failure tests and prove the live A3B `prefill/qsa.cpp` dispatch.
 - **QSA top-k:** its cluster top-k has a separate compile-time SM90 gate; assert SM89 uses the register/wide CTA fallback and preserves the same block IDs.
 
+
+
+### W8A8 build/test target split
+
+The current `i8_gemm_epilogue_test` is linked to Blackwell A-variant `prefill_i8`, even though it covers the DP4A branch for T≤8. The SM89-specific validation matrix therefore requires a separate executable/test target linked to the extracted Ada DP4A GEMV target. Keep the existing full `i8_gemm_epilogue_test` on Blackwell so its TMA GEMM, stream-K and large-window coverage remains intact.
+
