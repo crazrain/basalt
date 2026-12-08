@@ -256,3 +256,8 @@ The standard single-token A3B generation path is now traced in the pinned source
 - `src/models/qwen4exp/decode/verify/record_head.cpp:89-92`: verifier path calls `w8a8_head(..., T, ...)` with the real window length. The current W8A8 dispatcher selects DP4A GEMV through T=8 and TMA GEMM above T=8.
 
 The ordinary serving callsite is therefore **CONFIRMED T=1**. The remaining implementation work is the SM89 object split and the independent verifier T>8 policy; no caller-trace gap remains for ordinary generation.
+
+
+### W8A8 target boundary
+
+`src/prefill/i8_gemm.cu` currently contains both the SM89-capable DP4A `gemv_segmented` path and the Blackwell TMA GEMM path. Root CMake puts the whole TU in the A-variant `prefill_i8` target. The SM89 design therefore needs an Ada-compilable GEMV object/target and a separate target selection in `qwen4exp.cmake`; merely calling `gemv_segmented` for T≤8 is insufficient because the linked object is not built for SM89. Keep T>8 verification out of the Ada path until it has an explicit chunked DP4A implementation or a new Ada non-TMA GEMM.
