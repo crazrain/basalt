@@ -51,7 +51,8 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - NVFP4 prefill runs through MMQ and retains expert scale-tail semantics.
 - NVFP4 decode exercises the A3B 2048×512 `native_expert_grouped` DP4A route; verify the loaded format/layout, scale-tail propagation and that the alternate `dec_moe_vram` TMA mode cannot be selected on SM89.
 - A3B HC FP8 single-token read passes parity using the Ada FP8 MMA path; the tested instruction stream contains no block-scaled MXFP8 operation.
-- GDN ordinary and segmented recurrence use the split kernels on SM89; recurrent state and output pass parity at A3B geometry.
+- Prompt GDN compiles and runs its CTA-local mbarrier/`cp.async` pipeline on SM89 without a cluster-scope `fence.mbarrier_init` instruction; prompt state and convolution history pass parity for full/partial chunks.
+- Decode GDN ordinary and segmented recurrence use split kernels on SM89; recurrent state and output pass parity at A3B geometry.
 - QSA A3B follows the 2048-wide regular projection path; the 2560-wide `qsa_qproj_half` TMA launcher is never selected.
 - SM89 QSA top-k selection uses a non-cluster reference/register/wide path; the cluster launch predicate rejects major 8 before launch.
 - QSA TF32/BF16 block scoring accepts compute-capability major 8 when its shared-memory opt-in succeeds; the generic scoring fallback remains tested.
@@ -130,7 +131,8 @@ This document defines validation design using the current source and existing te
 | HC FP8 | `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp` | Synthetic E4M3 code/scale registration; T=1..8 per-token/window self-consistency | Independent reference output, real pack loader path, Ada instruction selection and numeric errors |
 | NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around `FP4_MIN_TOKENS`; full prompt path |
 | NVFP4 decode | Format tables and CPU native expert kernels | Source-level format support and grouped-kernel instantiations | Exact SM89 code generation, A3B output parity and expert tier movement |
-| GDN recurrence | Existing recurrence/window tests | Individual algorithms and shape cases | SM89 dispatch through split APIs for all normal/segmented/fork branches; state parity |
+| GDN prompt recurrence | `tests/models/qwen4exp/prefill/gdn_chunk_parity.cu` | Chunk algorithm and historical reference coverage; verify actual production-kernel linkage and coverage | SM89 production `gdn_prompt.cu` compile, CTA barrier ordering, full/partial chunk state parity and sanitizer results |
+| GDN decode recurrence | Existing recurrence/window tests | Individual algorithms and shape cases | SM89 dispatch through split APIs for all normal/segmented/fork branches; state parity |
 | QSA/KV | Existing attention, selector and KV tests | Individual kernels/codecs, formats and page mapping; source maps mode-0 resident and mode-1 pinned-host stream routes | Physical SM89 tests must assert no cluster launch, compare block IDs/order, validate FP16/INT8 append-resolve-gather-attend and session reset, then separately validate streaming copies/counters and memory floors |
 | Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
 
@@ -143,6 +145,16 @@ This document defines validation design using the current source and existing te
 5. Window consistency: retain bitwise per-token T=1..8 consistency, but do not use it as a substitute for numerical reference parity.
 
 Run identical fixtures on Blackwell and Ada implementations. Report max absolute error, max relative error, RMS error and output checksum. At least one test must load code/scales through the real A3B `hc_fp8` metadata and section.
+
+### GDN prompt reference-test contract
+
+- Exercise the production `gdn_recurrence_bf16` entrypoint from `src/kernels/cuda/gdn_prompt.cu`, not only a copied/reference kernel.
+- Test token counts 1, 15, 16, 17, multiples of 16, and a partial final chunk; test value-head counts 32 and 48 where the model uses them.
+- Compare FP32 recurrent state, convolution history, normalized outputs and Q8_1/output-projection inputs against an independent CPU or established reference.
+- Assert the SM89 object contains no `fence.mbarrier_init.release.cluster` and that all barrier objects are initialized and consumed within their owning CTA.
+- Run Compute Sanitizer synccheck and racecheck after implementation authorization.
+
+
 
 ### GDN reference-test contract
 
