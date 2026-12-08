@@ -206,3 +206,20 @@ This prompt kernel is not replaced by the decode split path described below. Kee
 ## 7. Evidence boundary
 
 This report combines source mapping at `03e897d4d5534075733607eddce2e04832d4c213` with model/precision documentation. It does not claim full QSA, GDN, KV, 262K or 1M-context support on SM89. No source, CMake, workflow, model or runtime changes and no builds/tests/benchmarks/inference were performed.
+
+
+## 8. A3B GDN prompt and QSA prompt-union close-out details
+
+### GDN prompt (separate from decode recurrence)
+
+- `gdn_prompt.cu` places its `mbarrier` objects in CTA dynamic shared memory and initializes them with `mbarrier.init.shared::cta`.
+- The current `fence.mbarrier_init.release.cluster` is an SM90+ operation. The kernel already performs `__syncthreads()` after thread 0 initializes those CTA-owned barriers.
+- The A3B prefill GDN call is BF16 and reaches `gdn_recurrence_bf16`; existing `gdn_chunk_parity.cu` covers the FP32 overload instead. A direct BF16 test is required.
+- Keep this prompt-kernel issue separate from decode `dec_gdn_rec` / `dec_gdn_rec_seg` split dispatch.
+
+### QSA prompt-union
+
+- A3B `qsa.cpp` attempts `qsa_prompt_attn_union` (or BF16 variant) for eligible 16-head prompt rows before its per-query fallback.
+- The union kernel is ordinary `cp.async` + FP16 `mma.sync`; it is not the QSA decode top-k cluster kernel.
+- Add direct tests for ordinary union, oversized split-D and forced resource refusal at A3B geometry. Existing batch-attention parity alone does not cover the active union branch.
+
