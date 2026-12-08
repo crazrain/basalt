@@ -90,6 +90,9 @@ PH1-03: Ada kernel alternatives
              PH1-06: MoE decode + residency
                     |
                     v
+             PH1-13: W8A8 head Ada target split
+                    |
+                    v
              PH1-07: one-GPU, one-slot text serving
                     |
                     v
