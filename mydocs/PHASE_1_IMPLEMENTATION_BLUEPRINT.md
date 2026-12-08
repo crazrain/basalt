@@ -77,7 +77,7 @@ Tasks:
 Implement in this order:
 
 1. Reuse existing ordinary-CTA / SM80+ paths when their exact layout and geometry cover A3B.
-2. Select the existing split GDN recurrence below SM90; verify caller, state ordering and capture behavior.
+2. Make the prompt GDN chunk kernel Ada-safe: replace/guard its SM90-only `fence.mbarrier_init.release.cluster` using a validated CTA-local mbarrier initialization/order sequence; separately route all decode and segmented recurrence callers to the split kernels. Verify state ordering and capture behavior.
 3. Route Qwen NVFP4 prefill to MMQ on SM89; block direct block-scaled FP4 selection.
 4. Use the A3B 2048×512 generic `native_expert_grouped` NVFP4 decode route (Q8_1 + DP4A); audit all writers of `DecMoe::vram` and guard any alternate `dec_moe_vram` mode against SM89.
 5. Replace Dense TC's SM90-only A3B entrypoints with an Ada-compatible dense-SK/INT8 route where it covers the exact shape; implement missing variants only where no existing path covers it.
