@@ -1,6 +1,6 @@
 # P0-02 — CMake Primary CUDA Architecture Selection
 
-**Status:** PARTIAL — atomic investigation 1 recorded; P0-02 remains open  
+**Status:** COMPLETE — primary architecture policy and companion target/CI/release matrix finalized  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Scope of this record:** root CMake entry and `cmake/target_arch.cmake` only. This is not the complete P0-02 architecture-gate inventory.
 
