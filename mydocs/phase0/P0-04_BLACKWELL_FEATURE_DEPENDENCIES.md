@@ -376,9 +376,10 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 
 ### QSA-04 — Prompt/decode attention arithmetic uses ordinary Ada-capable primitives
 
-- The A3B prompt attention wrapper dispatches to the `q4_moe` body because A3B's query-head count matches that shape. The body uses FP16 `mma.sync.m16n8k16` and `cp.async` staging, not TMA, block-scale MMA or Thread Block Clusters in the inspected path.
-- The A3B decode attention wrapper also dispatches to `q4_moe` based on the query-head geometry. Its inspected body contains no TMA/cluster/block-scale instruction dependency.
-- The fused decode helper reuses the `q4_flash` body for A3B only because the A3B indexer dimension matches Flash-Next's indexer dimension. The compile-time assertion checks that dimension; it does not make the entire A3B and Flash-Next model geometry interchangeable.
+- The A3B prompt's primary attention candidate is the block-union implementation in `qsa_prompt_union.cu`; its union and split-D kernels use FP16 `mma.sync.m16n8k16`, `cp.async` staging and CTA-local synchronization. No TMA, block-scale MMA or cluster operation was found in this TU. `union_attn_ready()` / `split_d_ready()` opt in their dynamic shared memory and return false if the device cannot support the requested resource size. The prompt caller in `prefill/qsa.cpp` can then try `qsa_prompt_attn_gated()` or fall back to `qsa_prompt_attn_batch()` / `qsa_decode_attn_batch()` plus the output gate.
+- The separate `qsa_prompt_attn_body.inc` implementation for `qsa_prompt_attn_batch` also uses ordinary FP16 MMA and `cp.async`; it is the explicit per-query fallback tested by `qsa_prompt_attn_parity.cpp`.
+- The A3B decode attention wrapper dispatches to the `q4_moe` body because A3B's query-head count matches that shape. `qsa_decode_attn_body.inc` and `qsa_dec_attn_body.inc` use ordinary FP16 MMA and contain no TMA/cluster/block-scale instruction markers. The fused decode helper reuses the `q4_flash` body for A3B only because the A3B indexer dimension matches Flash-Next's indexer dimension; the compile-time assertion checks that dimension, not the whole model geometry.
+- The inspected K/V translation units `kv_q8.cu`, `kv_q4.cu`, `kv_k8v5.cu` and `kv_stream.cu` contain no direct TMA/cluster instruction path. They use ordinary CUDA kernels and a pinned-host streaming route. This does not remove the need to validate page-map ownership, copy completion and slot reuse on a physical Ada device.
 
 ### QSA-05 — A3B selection/attention disposition
 
@@ -400,16 +401,6 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 4. Confirm no unexamined include/translation-unit dependency introduces a newer instruction into the selected route.
 
 This is a source-level compatibility assessment, not evidence of RTX 4090 model-level success.
-
-
-### QSA-06 — Existing tests do not cover the prompt union entrypoint
-
-- tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp compares qsa_prompt_attn_batch() against the older per-query decode-batch and an FP64 host reference for synthetic FP16/INT8/Q4_0 pools. It does not call qsa_prompt_attn_union() or its BF16 variant.
-- The A3B prompt caller in src/models/qwen4exp/prefill/qsa.cpp attempts qsa_prompt_attn_union() before qsa_prompt_attn_gated() and the per-query batch fallback. The union path is therefore a real default candidate, not merely an unused helper.
-- tests/models/qwen4exp/kernels/qsa_topk_parity.cpp --selftest exercises qsa_block_topk() against the reference over short and long contexts (including contexts up to 524,288 cells), query counts 8 and 64, and checks batch-width consistency. Its separate --cluster-512k mode explicitly requires a successful cluster launch; that is a SM90+ test and must not be required on SM89.
-- tests/models/qwen4exp/kernels/qsa_scores_parity.cpp compares dispatched top-k with the reference under continuous, tied and all-equal scores at query widths 1, 3, 8 and 16. qsa_dec_attn_parity.cpp tests decode attention with Q4_0, NVFP4, INT8 and FP16 pools; kv_stream_parity.cpp tests resident-versus-pinned-host streaming for FP16, INT8 and Q4_0.
-
-**Required addition:** create an independent qsa_prompt_attn_union parity test for the A3B 16-query-head/2-KV-head/256-dimension shape. Test FP16 and INT8 KV, gated and ungated output, ordinary union tiles, oversized-union split-D fallback, and forced shared-memory-opt-in refusal. Compare against the per-query batch path and an FP64 host reference. Test the actual prefill/qsa.cpp dispatch decision on SM89, not only direct kernel calls.
 
 
 ## 3.17 Shared GDN gating-projection kernel: compile risk versus A3B runtime dependency
