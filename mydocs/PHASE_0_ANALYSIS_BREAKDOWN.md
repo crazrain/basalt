@@ -135,7 +135,7 @@ For every hit, record:
 
 Exit condition: every identified Blackwell dependency has a documented SM89 disposition or remains an explicit blocker.
 
-Latest A3B-focused investigation (see P0-04 §§3.14–3.19): the 2048-wide QSA half-query TMA branch is not selected by A3B; standard HC FP8 does select a non-TMA stream kernel but its MMA is block-scaled MXFP8; GDN decode needs explicit split recurrence dispatch; and the separate prompt GDN chunk kernel contains `fence.mbarrier_init.release.cluster` on its mandatory path. The latter is a distinct SM90-only PTX dependency and must be resolved independently from decode recurrence. Dense INT8 has a source-confirmed Q8_1/DP4A Dense-SK candidate when all A3B tensors use the published `dense_i8` section. P0-04 remains PARTIAL until the remaining model, format, loader, dispatch and fallback contracts are closed.
+Latest A3B-focused investigation (see P0-04 §§3.14–3.22): the 2048-wide QSA half-query TMA branch is not selected by A3B; standard HC FP8 selects a non-TMA stream kernel but its MMA is block-scaled MXFP8; GDN prompt has a mandatory SM90 cluster-scope mbarrier-init fence and GDN decode needs explicit split recurrence dispatch. Dense INT8 has a Q8_1/DP4A Dense-SK candidate. PLE Direct/RAM uses host row gather plus async H2D; Q8_0 embedding uses mapped-host row loads. The standard `head_i8` W8A8 path has DP4A for T<=8, but its containing `prefill_i8` library is a Blackwell A-variant and T>8 uses TMA. Split the short-window GEMV build from the Blackwell TMA GEMM before claiming SM89 head support. P0-04 remains PARTIAL until the remaining loader, dispatch and fallback contracts are closed.
 
 ### P0-05 — Quantization and weight-format contracts
 **Purpose:** Separate file-format compatibility from kernel/hardware compatibility.
@@ -331,6 +331,8 @@ This section records the current handoff state after the first consolidated subs
 | HC FP8 / HC8 | Cluster/DSM and TMA-specialized kernels identified | Complete A3B-specific block-local/non-TMA path and publication/synchronization contract |
 | QSA | QSA middle projection has SM90+ TMA path; sparse selection and KV chain mapped | Close all A3B caller fallbacks and exact attention/selector shapes |
 | GDN | A3B prompt chunk kernel has an SM90-only cluster-scope mbarrier-init fence; decode wrappers select cluster RecK/SegK below SM90 although split APIs exist | Verify a CTA-local prompt barrier-ordering alternative; route every decode/verify branch to split recurrence and prove both state paths |
+| Output head | `head_i8` W8A8 T<=8 has DP4A but is linked through the 120a/121a `prefill_i8` target; T>8 uses TMA | Build the Ada DP4A GEMV separately and explicitly defer or implement a T>8 non-TMA fallback |
+| PLE / embedding | PLE default is host row gather + H2D; Q8_0 embedding uses mapped host memory with VRAM fallback | Validate Direct/RAM row identity, two-buffer events, host mapping/hot rows and memory telemetry |
 | KV / PLE | FP16/INT8 KV and IQ4_NL PLE pack intent documented | Close lifecycle, loaders, storage movement, correctness and capacity path |
 | Memory / serving | VRAM, pinned host, CPU, SSD and optional peer tiers documented | Trace exact residency planner inputs; no estimated 24GB fit or performance claim |
 | CI / validation | Hosted CI is not a physical SM89 GPU test | Freeze a reproducible SM89 device gate and preserve SM120/SM121 regression |
