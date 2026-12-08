@@ -186,31 +186,33 @@ The following mapping prevents the broad overview workstreams from reusing the d
 
 | Overview workstream | Detailed tickets | Main result |
 |---|---|---|
-| WP-01 — Build contract | PH1-01, PH1-16 | Primary SM89 build policy and compile-time isolation of unguarded Cluster/DSM/TMA definitions |
+| WP-01 — Build and compile boundary | PH1-01, PH1-16 | Primary SM89 build policy and isolation of unguarded Cluster/DSM/TMA definitions |
 | WP-02 — Runtime capability | PH1-02 | Primary-vs-peer device capability and public dispatch gates |
-| WP-03 — Core Ada kernels | PH1-03, PH1-04, PH1-05, PH1-06, PH1-07, PH1-08, PH1-13, PH1-14, PH1-15 | Dense-SK, HC FP8, GDN, NVFP4, QSA/KV, and W8A8 Ada paths with parity |
+| WP-03 — Core Ada kernel alternatives | PH1-03, PH1-04, PH1-05, PH1-06, PH1-07, PH1-13 | Dense-SK, HC FP8, GDN recurrence, NVFP4 and W8A8 Ada arithmetic paths |
 | WP-04 — A3B pack and loaders | PH1-09 | Standard NVFP4/dense INT8/HC FP8/PLE/head/embedding pack contract |
-| WP-05 — Decode and residency | PH1-07, PH1-17 | NVFP4 tier dispatch, expert profile, cache and memory budgets |
-| WP-06 — One-GPU text serving | PH1-10 | One RTX 4090 / one slot / text-only generation |
-| WP-07 — Validation and regression | PH1-11 | Correctness, sanitizer, quality, memory, performance and SM120/121 non-regression |
-| WP-08 — Secondary models and optional features | PH1-12 | Flash-Next, draft, multimodal and long-context gates |
+| WP-05 — Prompt attention and sequence | PH1-08, PH1-14, PH1-15 | QSA/KV lifecycle, BF16 prompt GDN and QSA prompt-union parity |
+| WP-06 — Decode MoE and residency | PH1-07, PH1-17 | NVFP4 tier dispatch, expert profile, cache and memory budgets |
+| WP-07 — One-GPU text serving | PH1-10 | One RTX 4090 / one slot / text-only generation |
+| WP-08 — Validation and regression | PH1-11 | Correctness, sanitizer, quality, memory, performance and SM120/121 non-regression |
+| WP-09 — Secondary models and optional features | PH1-12 | Flash-Next, draft, multimodal and long-context gates |
 
 ```text
 WP-01 Build target + PH1-16 compile isolation
    |
 WP-02 Runtime capability / dispatch
    |
-   +--> WP-03 Ada kernels (PH1-03..08, PH1-13..16)
+   +--> WP-03 Ada kernel alternatives (PH1-03..08, PH1-13..16)
    |          |
-   +--> WP-04 Pack / loader contract (PH1-09)
+   +--> WP-04 A3B pack / loader contract (PH1-09)
               |
-          WP-05 Decode residency / memory (PH1-07, PH1-17)
+          WP-05 Prompt attention / sequence
+          WP-06 Decode MoE / residency / memory
               |
-          WP-06 One-GPU A3B serving (PH1-10)
+          WP-07 One-GPU A3B text serving (PH1-10)
               |
-          WP-07 Acceptance / regression (PH1-11)
+          WP-08 Acceptance / regression (PH1-11)
               |
-          WP-08 Flash-Next and optional capabilities (PH1-12)
+          WP-09 Flash-Next and optional capabilities (PH1-12)
 ```
 
 The detailed ticket dependency table is authoritative where the overview groups tasks. Independent kernel work may proceed in bounded branches after WP-01/02, but integration remains dependency-gated.
