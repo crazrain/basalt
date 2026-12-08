@@ -93,25 +93,79 @@ Required proof during implementation:
 The QSA architecture finding is source-level compatibility, not physical RTX 4090 validation.
 
 
-## 4. KV-cache contract
+## 4. KV-cache format, lifecycle and residency contract
 
-The Qwen4-35B-A3B model page accepts FP16 and INT8 KV; its documented recommendation is INT8. The pack's precision page reports a paired comparison of `--kv int8` versus `--kv fp16` on a reference environment. That establishes model-level format intent, not SM89 execution correctness.
+Qwen4-35B-A3B accepts FP16 and INT8 KV; INT8 is the documented optimized recommendation. The source confirms that QSA stores K/V in paged arrays and gathers selected cells into FP16 scratch before the ordinary attention kernel. The first Ada port therefore does not need a new SM89-specific QSA attention kernel for these two formats. It must preserve the KV codecs, page mapping, selected IDs and state lifecycle.
 
-Initial SM89 plan:
+### 4.1 Mandatory first-port formats
 
-- Use FP16 KV as the correctness baseline because it avoids making cache quantization a second variable while kernel dispatch is being ported.
-- Add INT8 KV as the required optimized acceptance path after FP16 correctness.
-- Keep Q4, K8V5 and other experimental formats outside the first mandatory gate unless the A3B runtime explicitly requires them.
-- Preserve the indexer's own keys/values and sparse-block metadata separately from the value KV cache.
-- Validate append, resolve, sparse gather, attention, eviction/residency, verify-window updates, and slot reuse as one lifecycle.
-- Test short prompts, multi-chunk prefill, decode, verify windows, context truncation and long-context growth.
+| Format | Stored K/V representation | Per-token bytes per QSA layer at A3B geometry | Initial use |
+|---|---|---:|---|
+| FP16 | 2 KV heads × 256 values × 2 bytes × K/V | 2,048 B | Correctness baseline |
+| INT8 | K/V codes: 2 × 256 bytes; FP16 scales: 2 × 4 groups × 2 bytes for both K and V, group size 64 | 1,056 B | Required compressed acceptance path |
+| Q4_0 / NVFP4 Q4 | Rotated K/V plus format-specific block scales | Not included in first budget | Experimental, defer |
+| K8V5 | Rotated Q8_0 K + Q5_1 V | Not included in first budget | Experimental, defer |
+| K8V4 hybrid | INT8 K + Q4_0 V with V rotation | Not included in first budget | Experimental / drafter-related, defer |
+
+The Q8 cache group size is **64**, not 32. Each K/V stream has four scale groups for a 256-value head, and each stored scale is FP16. The gather kernel dequantizes selected INT8 cells into the same FP16 scratch consumed by QSA attention. The attention input contract remains unchanged.
+
+### 4.2 Source-confirmed lifecycle
+
+1. **State planning:** qsa_state_bytes() and qsa_state_init() in src/models/qwen4exp/decode/layer.cpp choose page count, resident slot count, K/V format, indexer pooled-key arrays, RoPE tables, step buffer and host mirror. src/models/qwen4exp/decode/session.cpp creates per-session QSA state, applies shared/elastic arena policy and resets state between sessions.
+2. **K/V append:** record_qsa.cpp normalizes and rotates K, then appends K/V using kv_append_step() (FP16) or kv_append_q8_step() (INT8). Indexer raw-key append and pooled-key update are separate operations and must not be confused with value-KV storage.
+3. **Indexer and selection:** qsa_index_step() scores completed blocks; qsa_block_scores*() and qsa_block_topk() produce ordered selected cell IDs. The selection contract includes ascending-index tie-breaking and an identity prefix below the top-k threshold.
+4. **Resolve:** when state uses streaming mode, qsa_kv_resolve() calls kv_stream_resolve(); mode 0 uses an identity page table and requires no host-page resolve.
+5. **Gather:** selected cells are gathered through the logical-to-physical page table into contiguous FP16 K/V scratch. INT8 gather applies the stored FP16 scale and converts to FP16; FP16 gather copies page values.
+6. **Attention:** qsa_attend_step() runs ordinary per-query-head GQA softmax attention over selected FP16 scratch.
+7. **State/reset:** qsa_state_zero() clears resident K/V, indexer tails/dead rows/pooled keys and resets the streaming page map. Session reset/restore and verify-window commits must preserve the same logical cells and state.
+
+### 4.3 Residency modes
+
+| QsaState::kv_mode | Meaning | Storage and transfer behavior | First-port disposition |
+|---|---|---|---|
+| 0 | Fully resident | All logical pages have a VRAM page; page table is identity. No pinned host mirror is allocated by streaming branch. | Default path; bring up FP16 first, then INT8 |
+| 1 | Streaming / resident window | Full logical K/V copy is allocated in pinned mapped host RAM; selected resident pages are held in VRAM. kv_stream_resolve() chooses misses and copies page runs with ordinary CUDA uint4 load/store kernels. | Ada-compatible candidate; validate copy ownership, event order, cache replacement and counters |
+| 2 | Ring | Page table maps logical pages modulo fixed slots; used for ring/drafter-style state, not first A3B QSA acceptance. | Defer unless ordinary A3B text runtime requires it |
+
+The default resident limit is zero, which selects mode 0. Mode 1 is selected only when a positive resident limit is configured below the sequence's full page count. qsa_kv_resident_min() is 20,480 cells; with A3B's four-cell page granule, this is 5,120 pages. The streaming resolver uses a clock-style slot sweep and refuses fewer than 1,024 slots per pool block; the engine minimum provides 5,120.
+
+Mode 1 allocates a full-context pinned host mirror with cudaHostAllocMapped | cudaHostAllocPortable and obtains a device-visible mapped pointer. kv_stream_resolve() launches an ordinary resolve kernel followed by a copy kernel; the copy uses aligned 16-byte uint4 accesses. There is no TMA dependency. Host mapping does not remove pinned-RAM capacity or PCIe bandwidth constraints.
+
+### 4.4 KV bytes per token and context floors
+
+Using A3B's 10 QSA layers, 2 KV heads and 256 values per head:
+
+- FP16: 2 heads × 256 values × 2 bytes × 2 (K,V) = 2,048 B/token/layer. Across 10 QSA layers: **20,480 B/token**.
+- INT8: K/V codes = 2 × 256 bytes; scales = 2 (K,V) × 2 heads × 4 groups × 2 bytes = 32 bytes. Total 1,056 B/token/layer. Across 10 layers: **10,560 B/token**.
+
+| Context | FP16 K/V floor (10 QSA layers) | INT8 K/V floor (10 QSA layers) |
+|---:|---:|---:|
+| 8K | 160 MiB | 82.5 MiB |
+| 32K | 640 MiB | 330 MiB |
+| 128K | 2.5 GiB | 1.289 GiB |
+| 262,144 | 5 GiB | 2.578 GiB |
+| 1,048,576 | 20 GiB | 10.3125 GiB |
+
+These are **K/V pool bytes only**. They exclude indexer pooled keys/tails/dead rows, page tables, position and RoPE storage, host/device staging, attention scratch, graph pools, allocator alignment and concurrent sessions. These are format-size calculations, not measured runtime allocations.
+
+**RTX 4090 implication:** a fully resident 1M-context FP16 QSA cache consumes about 20 GiB before any model weights or other allocations, so it is not a viable first-port configuration on a 24 GB card. INT8 at 10.3125 GiB is also only a K/V floor and competes with weights, expert residency and scratch. Long-context acceptance therefore needs either a smaller context or explicit KV streaming with pinned host RAM. Neither path should be called “1M supported” before full-model measurements.
+
+### 4.5 Initial SM89 operating order
+
+- Start fully resident FP16 KV at a small context for the numerical baseline.
+- Add fully resident INT8 KV next, checking the 64-value group scale contract and dequantized FP16 scratch.
+- Add --kv-resident streaming as a separate memory-tier configuration, not as an invisible fallback.
+- Measure resident slots, full pinned host bytes, page misses/copies, PCIe bytes and latency; keep CPU/host cache pressure visible.
+- Defer Q4/K8V5/K8V4 and ring mode until standard FP16/INT8 paths pass.
+- Increase context only after the K/V floor, indexer/RoPE overhead, model weights, expert cache and scratch are measured together.
 
 Primary source map:
-- KV kernels: `src/models/qwen4exp/kernels/kv_q4.cu`, `kv_q8.cu`, `kv_k8v5.cu`, `kv_stream.cu`.
-- RoPE: `native_rope.cu`, `rope.cu`.
-- QSA selection: `qsa_select.cu`, `qsa_select_wide.cu`, `qsa_topk_part.cu`.
-- QSA attention: `qsa_prompt_attn.cu`, `qsa_decode_attn.cu`, `qsa_dec_attn.cu`, `qsa_dec_fused.cu`.
-- Call-site map: `mydocs/phase0/P0-03_QWEN4EXP_KERNEL_CALL_GRAPH.md`.
+- Lifecycle and allocation: src/models/qwen4exp/decode/layer.cpp:448-518,522-575,580-810,886-922,1098-1103; src/models/qwen4exp/decode/session.cpp.
+- Per-token append / selection / gather / attend: src/models/qwen4exp/decode/verify/record_qsa.cpp:43-91,209-260,294-360; src/models/qwen4exp/kernels/qsa.cu:121-175,405-512,596-694.
+- INT8 codec: include/basalt/models/qwen4exp/kernels/kv_q8.hpp:18-36; src/models/qwen4exp/kernels/kv_q8.cu:22-135.
+- Streaming resolver and copies: src/models/qwen4exp/kernels/kv_stream.cu:25-80,107-245,258-354.
+- Layout contract: include/basalt/models/qwen4exp/kernels/qsa.hpp:65-85,137-180,336-355; include/basalt/models/qwen4exp/decode/kv_arena.hpp.
+
 
 ## 5. Initial test and failure requirements
 
@@ -128,8 +182,10 @@ Primary source map:
 - [ ] A3B GDN normal/segmented recurrence callers are traced through every verify branch and split-kernel selection.
 - [ ] Every SM90+/SM120-only kernel has a concrete SM89 replacement or an explicitly excluded optional feature.
 - [ ] The fallback predicates are architecture-aware at the public dispatch boundary.
-- [ ] FP16 and INT8 KV paths are mapped for append, resolve, gather and attend.
+- [ ] FP16 and INT8 KV append/gather/attention paths are mapped and mode 0/1 transitions are understood.
+- [ ] Pinned-host streaming resolve/copy behavior, 5,120-page minimum window and miss/counter reporting are mapped.
 - [ ] Verify-window and recurrent-state semantics are included in parity tests.
+- [ ] KV floors (20,480 B/token FP16; 10,560 B/token INT8 across 10 QSA layers) are reflected in context planning; 1M full-resident FP16 is not an RTX 4090 acceptance target.
 - [ ] Context limits are staged and measured rather than inherited from the Blackwell model page.
 - [ ] Physical SM89 test evidence is produced only during authorized implementation.
 
