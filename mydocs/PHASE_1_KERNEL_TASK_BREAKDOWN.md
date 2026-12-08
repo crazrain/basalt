@@ -375,7 +375,8 @@ Work items PH1-03 through PH1-09 and PH1-13 may be developed in parallel branche
 
 **Source facts:**
 - The published A3B pack provides `head_i8`; `NativeHead::load_i8` validates its tensor dimensions and loads INT8 codes plus FP32 row scales.
-- `NativeHead::run` is the ordinary one-token decode route: it quantizes the activation to Q8_1 and calls `w8a8_head`.
+- `NativeHead::run` passes fixed `T=1` to `w8a8_head` (`native_head.cpp:187-195`); this is the single-token wrapper candidate.
+- `Verifier::WindowRecorder::head` passes the real verifier window size `T` to `w8a8_head` (`record_head.cpp:89-92`); `Verifier::run_begin` accepts windows up to `solo_max_t()` (`execution.cpp`). Multi-token verification is a separate callsite and may cross the T=8 boundary.
 - `dense_w8a8.cu` delegates to `i8::gemm_segmented`. The dispatcher calls `gemv_segmented` for `T<=8`, where the product uses `dp4a`; `T>8` dispatches the tiled TMA GEMM.
 - The same `src/prefill/i8_gemm.cu` TU contains TMA tensor-map operations and `fence.mbarrier_init.release.cluster`. Root CMake builds `prefill_i8` with the Blackwell A-variant architecture, and Qwen4Exp links that library into `model_qwen4exp_kernels`. It cannot be treated as an Ada target merely because its short-window branch uses DP4A.
 
@@ -383,14 +384,16 @@ Work items PH1-03 through PH1-09 and PH1-13 may be developed in parallel branche
 1. Preserve the standard A3B `head_i8` section and FP32 per-row scales.
 2. Separate the Ada-safe `gemv_segmented` DP4A implementation into an SM89-compilable TU/target or isolate it behind compile-time guards so TMA/cluster device code is not assembled for SM89.
 3. Make Qwen4Exp's W8A8 wrapper link the Ada GEMV implementation on SM89 while retaining the existing Blackwell `prefill_i8` GEMM/TMA path for SM120/SM121.
-4. For the initial one-slot, no-MTP/DFlash2 acceptance, require `T=1` to take the Ada DP4A path.
-5. Define the `T>8` policy explicitly. Preferred options are chunking into DP4A groups of at most eight or a new Ada non-TMA INT8 GEMM. Until one is implemented and tested, mark >8-token speculative/batched head windows outside first acceptance; never let them fall through to TMA on SM89.
-6. Keep verifier/head-output memory layout, row scales, output epilogue order and segmented offsets identical to the existing path.
+4. For the initial one-slot, no-MTP/DFlash2 text-serving acceptance, require the fixed-T=1 `NativeHead::run` wrapper to take Ada DP4A.
+5. Test the verifier callsite independently: `WindowRecorder::head` passes its actual `T`, so require DP4A for verifier `T=1..8` and define `T>8` as rejected/deferred or explicitly chunked. Do not let multi-token verification fall through to TMA on SM89.
+6. Preferred wide-window options are chunking into DP4A groups of at most eight or a new Ada non-TMA INT8 GEMM; until one passes parity, do not claim >8-token verification support.
+7. Keep verifier/head-output memory layout, row scales, output epilogue order and segmented offsets identical to the existing path.
 
 **Acceptance:**
 - SM89 compile/link includes the DP4A GEMV object but not the TMA-only GEMM instructions.
-- Tests cover T=1,2,5,8 and exact A3B `head_i8` dimensions with output parity.
-- The T=8/T=9 boundary is explicit: T=9 either selects a verified chunked Ada fallback or is rejected as an unsupported optional window; it never enters the Blackwell TMA kernel.
+- Tests exercise `NativeHead::run()` fixed T=1 and the verifier's actual-T `WindowRecorder::head()` call.
+- Verifier T=1,2,5,8 and exact A3B `head_i8` dimensions have output parity.
+- The T=8/T=9 boundary is explicit: T=9 either selects a verified chunked Ada fallback or is rejected as an unsupported verifier window; it never enters the Blackwell TMA kernel.
 - SM120/SM121 continues to execute the existing TMA GEMM path and its current epilogue/split-K tests.
 - The first end-to-end A3B text run reaches a token using the Ada head path and records the dispatch decision.
 ### PH1-10 — One-GPU text serving integration
@@ -467,7 +470,8 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `qsa_prompt_attn_union` | PH1-08 | A3B prompt caller tries this before per-query fallback; standard FP16 MMA + cp.async | Add dedicated A3B union/split-D parity; current batch-attention parity does not cover this entrypoint |
 | `PleTable::gather_rows` / `Prefill::Run::ple_land` | PH1-09 | Direct SSD/RAM row gather to host FP32 staging then async H2D ping-pong upload | Verify A3B active row width, Direct/RAM equality, event ordering and memory/I/O telemetry |
 | `NativeEmbed::load` / `iq_embed_rows` | PH1-09 | Q8_0 mapped-host alias + hot VRAM rows; ordinary per-token row dequant | Test host registration, row identity and full-VRAM fallback |
-| `NativeHead::run` → `w8a8_head` → `gemv_segmented` | PH1-13 | T=1..8 uses DP4A; T>8 currently reaches TMA GEMM in Blackwell-only `prefill_i8` | Split Ada DP4A target and enforce T>8 boundary; retain Blackwell TMA GEMM |
+| `NativeHead::run` → `w8a8_head` (fixed T=1) | PH1-13 | Single-token wrapper candidate; DP4A short-window path | Link Ada DP4A object and test ordinary single-token output |
+| `Verifier::WindowRecorder::head` → `w8a8_head` (actual T) | PH1-13 | Multi-token verifier passes its actual T; DP4A through T=8, T>8 current TMA GEMM | Test verifier T=1,2,5,8; reject or chunk T>8 on SM89; retain Blackwell TMA GEMM |
 | `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
 | `kv_append_step` / `kv_append_q8_step` and `kv_gather_step` / `kv_gather_q8_step` | PH1-08 | Ordinary page append/gather; Q8 path stores 64-value FP16 scales and gathers to FP16 scratch |
 | `kv_stream_resolve` / `copy_kernel` | PH1-08/10 | Explicit mode-1 pinned-host streaming; validate slot selection, 16-byte uint4 copies and miss counters on SM89 |
