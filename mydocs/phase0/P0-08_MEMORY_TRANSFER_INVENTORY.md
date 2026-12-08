@@ -2,6 +2,7 @@
 
 **Status:** IN_PROGRESS — major tiers and ownership paths are identified; exact A3B runtime budgets and SM89 measurements remain open.  
 **Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
+**Detailed acceptance work:** PH1-17 in [the Phase 1 task breakdown](../PHASE_1_KERNEL_TASK_BREAKDOWN.md) defines profile packaging, automatic expert-cache formula, RAM headroom, PLE Direct/RAM, and KV-capacity gates.  
 **Local target hardware:** RTX 4090 (24 GB VRAM), 96 GB system RAM; these are validation-host constraints, not measured Basalt results.
 
 ## 1. Memory model
