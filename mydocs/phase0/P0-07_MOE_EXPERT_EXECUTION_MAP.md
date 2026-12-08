@@ -84,8 +84,6 @@ In the inspected verification component, `dm_init` explicitly initializes this f
 
 ## 4. CPU and non-resident execution
 
-## 4. CPU and non-resident execution
-
 `src/kernels/cpu/native_expert.cpp` contains AVX-512 and AVX2 NVFP4 multi-token gate/up and down implementations and computes the NVFP4 scale-tail layout. The decode expert dispatch code in `src/models/qwen4exp/decode/expert_dispatch.cpp` assigns work by residency:
 
 - VRAM-resident expert: local GPU path.
@@ -93,7 +91,7 @@ In the inspected verification component, `dm_init` explicitly initializes this f
 - Eligible non-resident expert: transfer/bus staging may be selected.
 - Remaining expert: CPU pool path using the host blob.
 
-The multi-token dispatcher maintains per-window expert IDs and groups, schedules VRAM first, and can classify work by local residency, PCIe/bus availability and CPU service cost. The exact runtime contract for every A3B pack format remains to be traced.
+The multi-token dispatcher maintains per-window expert IDs and groups, schedules VRAM first, and can classify work by local residency, PCIe/bus availability and CPU service cost. The exact tier-transfer, synchronization and cache-budget acceptance remains in P0-08 and PH1-17.
 
 **SM89 requirement:** keep the CPU fallback available for the same NVFP4 blob/tail while making the primary Ada GPU path the preferred VRAM compute tier. A CPU fallback must not conceal a broken GPU path in acceptance results; record CPU-served token/expert counts and timing.
 
