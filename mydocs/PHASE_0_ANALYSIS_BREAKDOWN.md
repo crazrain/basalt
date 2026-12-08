@@ -28,6 +28,13 @@ The first SM89 support target is **Qwen3.8-Flash-Next using the current Basalt `
 
 The scope decision narrows implementation priority, not the evidence obligations for shared runtime components or preservation of SM120/SM121 behavior.
 
+Architecture identity and modality references:
+- Qwen3.8-Flash-Next model metadata: [published config.json](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/main/config.json) declares `qwen4_exp` / `Qwen4ExpForConditionalGeneration`.
+- Text-only versus multimodal model classes: [Transformers Qwen4-Exp documentation](https://huggingface.co/docs/transformers/main/en/model_doc/qwen4_exp).
+- Model-family context: [Qwen official repository](https://github.com/QwenLM/Qwen4).
+
+These external references identify the checkpoint contract; they do not prove that current Basalt implements all required operations. Repository call graphs and exact loader/kernel contracts remain the compatibility evidence.
+
 ## 2. Task status
 
 Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_REVIEW`.
