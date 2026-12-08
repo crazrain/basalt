@@ -2,6 +2,7 @@
 
 **Document version:** 1.1.0  
 **Status:** Implementation blueprint documented; Phase 0 exit review still open  
+**Detailed implementation tickets:** [PH1-01..PH1-17 kernel and integration task breakdown](PHASE_1_KERNEL_TASK_BREAKDOWN.md).
 **Implementation authorization:** Not granted
 
 ## 1. Objective
