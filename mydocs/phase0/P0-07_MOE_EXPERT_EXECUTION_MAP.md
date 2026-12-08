@@ -170,8 +170,8 @@ Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's d
 - [ ] Confirm CPU fallback uses the same pack and provides measurable tier reporting.
 - [ ] Confirm A3B shared-expert gate/up/down all register as kNativeI8Row from the standard dense_i8 section.
 - [ ] Confirm prompt uses dense_proj/Gemm::i8_multi for gate/up and K=512 down; test the PH1-18 no-TMA path.
-- [ ] Confirm single-token decode selects native_mmvq gate/up and the I8Row SwiGLU-down predicate, retaining the Q8_1/native-MMVQ fallback.
-- [ ] Confirm multi-token verify selects native_i8row_mmvq_multi for gate/up and the I8Row/Q8_1-MMVQ down branch; validate row ordering and chunk limits.
+- [ ] Confirm single-token decode uses native_mmvq gate/up and I8Row SwiGLU-down for K=512, retaining its Q8_1/native-MMVQ fallback.
+- [ ] Confirm multi-token verify selects native_i8row_mmvq_multi for gate/up; test I8Row SwiGLU-down at T=1..3 and Q8_1/native-MMVQ down fallback at T=4+, including 320-row chunk boundaries.
 - [ ] Keep shared-expert dense_i8 representation and arithmetic distinct from routed NVFP4 expert blobs and Dense-SK's K=2048/4096 path.
 - [ ] Record correctness and performance evidence after implementation authorization.
 
