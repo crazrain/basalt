@@ -298,14 +298,18 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 **Implementation intent:**
 1. Keep A3B's QSA half-query path out of the first SM89 critical path: the current caller requires `N==2560`; A3B uses `N==2048` and the regular `dense_proj` route.
 2. Close Dense-SK support for all regular A3B QSA Q/K/V projections under PH1-03.
-3. Trace sparse block scoring/top-k, selected KV block resolution, gather and attention for prompt, decode and verify.
-4. Keep indexer state distinct from the value KV cache; validate indexer keys, block IDs, order and sparse metadata.
-5. Establish FP16 KV as correctness baseline, then INT8 KV as the first compressed target.
-6. Keep the experimental Q4/K8V5 branches out of mandatory acceptance unless the standard A3B path selects them.
-7. Stage long contexts only after memory and sparse-KV costs are measured.
+3. Preserve the source-confirmed top-k policy: cluster launch only when major>=9 and the function has compatible PTX/binary; SM89 must take the ordinary reference/register/wide CTA fallback.
+4. Keep QSA TF32/BF16 scoring on the compute-capability-major>=8 path where shared-memory opt-in succeeds; exercise the generic score fallback as a separate case.
+5. Trace sparse block scoring/top-k, selected KV block resolution, gather and attention for prompt, decode and verify.
+6. Keep indexer state distinct from the value KV cache; validate indexer keys, block IDs, tie-breaking/order and sparse metadata.
+7. Establish FP16 KV as correctness baseline, then INT8 KV as the first compressed target.
+8. Keep the experimental Q4/K8V5 branches out of mandatory acceptance unless the standard A3B path selects them.
+9. Stage long contexts only after memory and sparse-KV costs are measured.
 
 **Acceptance:**
 - A3B never selects the `N==2560` QSA half-query TMA route.
+- SM89 block-top-k rejects the cluster path before launch and returns the same ordered block IDs through the one-CTA fallback.
+- QSA scoring, prompt/decode attention and Q/K/V projection use the intended A3B shape variants and no TMA/cluster-only body.
 - QSA selected block IDs, KV append/resolve/gather results and attention outputs pass parity.
 - Prompt→decode, chunked prompt→decode, verify→commit and session reset pass at conservative context.
 - FP16 and INT8 KV each have independent correctness and memory evidence.
@@ -407,6 +411,8 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `DecMoe::vram=-1` / `native_expert_grouped` | PH1-07 | Keep A3B 2048×512 generic route; inspect alternate writers |
 | `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
 | `qsa_qproj_half` with `N==2560` | PH1-08/12 | Not selected by A3B (N=2048); separate kFlash gate |
+| `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
+| `gdn_gating_proj_kernel` in shared `dense_ops.cu` | PH1-01/02 build audit | Cluster-dimension kernel with no visible wrapper capability check; no A3B caller located, but shared-TU SM89 compilation and other-model callers must be verified |
 | `hc_fp8_read/place` / `DenseI8::place` | PH1-09 | Retain standard pack sections |
 | expert dispatch / residency plan | PH1-07/10 | Correct tier movement and explicit accounting |
 | hosted CI / release CMake matrix | PH1-01/11 | Add build lane and separate physical SM89 device gate |
