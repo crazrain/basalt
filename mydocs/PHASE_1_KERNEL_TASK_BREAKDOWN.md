@@ -141,7 +141,7 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 - `DenseI8::place()` requires input/output dimensions divisible by 128; `DenseI8::kAlign`, `codes_bytes()` and `scales_bytes()` align each tensor component to 256 bytes.
 - The A3B loader allocates the dense weight block and Q8_1 activation scratch with `cudaMalloc`.
 - `dense_tc()` / `dense_tc_pair()` select `dense_sk()` before Dense-TC for `kNativeI8Row` when the predicate passes.
-- For ordinary A3B dense decode projections with K=2048, the loader's 128-wide output and 256-byte pointer-alignment contract is compatible with Dense-SK's output-row and weight-pointer requirements; verify the window-column bound at runtime. The shared expert is not Dense-SK: A3B has `shared_expert_intermediate_size=512`, and `moe_shared()` / `shared_expert_multi()` route its quantized gate/up/down matrices through the distinct `shared_expert` implementation and `native_mmvq` Q8_1 path.
+- For ordinary A3B dense decode projections with K=2048, the loader's 128-wide output and 256-byte pointer-alignment contract is compatible with Dense-SK's output-row and weight-pointer requirements; verify the window-column bound at runtime. The shared expert is not Dense-SK: A3B's compiled shape defines `Shape.ff` as the routed/shared expert width and sets `kA3b.ff=512` (`include/basalt/models/qwen4exp/shape.hpp:17-29`); `moe_shared()` / `shared_expert_multi()` route its quantized gate/up/down matrices through the distinct `shared_expert` implementation and `native_mmvq` Q8_1 path.
 
 **Implementation intent:**
 1. Enumerate every A3B **decode** dense projection name and actual `(n_in,n_out,ncols)`; keep the prompt `Gemm::i8_multi` route assigned to PH1-18.
