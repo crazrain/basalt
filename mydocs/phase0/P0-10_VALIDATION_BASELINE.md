@@ -115,3 +115,35 @@ Each changed kernel or dispatch item must provide:
 ## 8. Evidence boundary
 
 This document defines validation design using the current source and existing test inventory. It contains no newly executed SM89 results, no inferred benchmark numbers, and no implementation authorization.
+
+
+## 9. A3B-specific existing test coverage and gaps
+
+| Area | Existing test | Current coverage | Missing SM89 acceptance |
+|---|---|---|---|
+| Dense INT8 pack | `tests/models/qwen4exp/dense_i8_test.cpp` | Metadata, tensor geometry, code/scale offsets and placement partitioning | Dense-SK selection, alignment boundaries, output parity and no Dense-TC fallthrough |
+| HC FP8 | `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp` | Synthetic E4M3 code/scale registration; T=1..8 per-token/window self-consistency | Independent reference output, real pack loader path, Ada instruction selection and numeric errors |
+| NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around `FP4_MIN_TOKENS`; full prompt path |
+| NVFP4 decode | Format tables and CPU native expert kernels | Source-level format support and grouped-kernel instantiations | Exact SM89 code generation, A3B output parity and expert tier movement |
+| GDN recurrence | Existing recurrence/window tests | Individual algorithms and shape cases | SM89 dispatch through split APIs for all normal/segmented/fork branches; state parity |
+| QSA/KV | Existing attention, selector and KV tests | Individual kernels and format variants | A3B prompt/decode/verify lifecycle and block-ID/KV append-resolve parity |
+| Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
+
+### HC FP8 reference-test contract
+
+1. Raw dot: compare E4M3×E4M3 MMA to scalar/FP32 decode of exact input bytes.
+2. Segment accumulation: compare each partial after activation segment scale.
+3. Row scale: compare after BF16 row scale and existing coefficient.
+4. Final transform: compare down-path activation, up output and injection output.
+5. Window consistency: retain bitwise per-token T=1..8 consistency, but do not use it as a substitute for numerical reference parity.
+
+Run identical fixtures on Blackwell and Ada implementations. Report max absolute error, max relative error, RMS error and output checksum. At least one test must load code/scales through the real A3B `hc_fp8` metadata and section.
+
+### GDN reference-test contract
+
+- Exercise every `record_gdn.cpp` branch: `gs_split`, batch in-place segmented recurrence, normal recurrence lambda, `pk_z`, `gdnf_fork`, and non-fork `gdnf`.
+- Compare recurrent state after each layer and verify-window commit, not just final logits.
+- Test 1 token, short multi-token, max supported decode window, partial final segments, fork/join event ordering, reset and session restore.
+- Assert SM89 dispatch chooses split APIs for both ordinary and segmented recurrence.
+- Retain the Blackwell clustered implementation as the reference; do not alter its dispatch while adding Ada.
+
