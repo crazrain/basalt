@@ -64,5 +64,5 @@ Do not convert assumptions into confirmed facts. Record unavailable evidence as 
 ## Status
 
 - Phase 0: `IN_PROGRESS` — P0-01/02/03 complete; P0-04 partial; P0-05 through P0-10 and P0-11 have working drafts, but source/dispatch/physical-validation exit items remain open.
-- Phase 1: implementation work is decomposed into PH1-01..PH1-17 in `PHASE_1_KERNEL_TASK_BREAKDOWN.md`; not authorized.
+- Phase 1: implementation work is decomposed into PH1-01..PH1-18 in `PHASE_1_KERNEL_TASK_BREAKDOWN.md`; not authorized.
 - Implementation: `NOT_AUTHORIZED`.
