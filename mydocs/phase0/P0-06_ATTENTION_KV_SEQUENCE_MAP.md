@@ -49,15 +49,15 @@ Primary locators: `src/models/qwen4exp/decode/layer.cpp:184-244`; `src/models/qw
 
 | Finding | Source and evidence | Current classification | Required SM89 handling |
 |---|---|---|---|
-| QSA half-query projection | `src/models/qwen4exp/kernels/qsa_mid.cu`; SM90+ TMA/mbarrier body, lower-architecture trap; host support predicate checks shape/type but has no visible architecture check in the inspected path | **CONFIRMED SM90-only kernel; caller fallback unresolved** | Make the public dispatch capability-aware; route to a regular projection or add an Ada implementation |
-| GDN middle-chain fusion | `src/models/qwen4exp/kernels/mid_chain.cu`; persistent fused TMA/mbarrier implementation guarded for SM90+; init refuses fusion when the HC/shape/resource predicate fails and logs an unfused fallback | **CONFIRMED SM90-only fused path; fallback safety unresolved** | Keep fusion disabled on SM89 and prove every unfused stage is SM89-safe |
-| A3B GDN middle-chain | `mid_chain_a3b.cu` is a separate A3B instantiation | **A3B-specific audit required** | Do not transfer Flash-Next template evidence without checking A3B instantiation and call site |
-| GDN recurrence | `src/kernels/cuda/gdn_window.cu` has an SM90 cluster path and a split recurrence instantiation below SM90 | **Ada fallback candidate exists; runtime path needs proof** | Explicitly select split recurrence on SM89 and verify state/order parity |
-| Dense Tensor Core path | `src/models/qwen4exp/kernels/dense_tc.cu`; device implementation is SM90+ and lower path traps; shape/type support predicate is not itself an architecture gate | **CONFIRMED dispatch gap** | Route to a supported dense-sk / INT8 row path or implement an Ada kernel for A3B geometry |
-| HC8 / fused HC | `hc8_gr.cu`, `hc_fused.cu`, `hc_fused_a3b.cu`; cluster/DSM and/or SM120-only fused TMA paths are present | **CONFIRMED incompatible optimized variants; Ada algorithm required** | Rebuild block-local HC8 or use non-cluster/non-TMA HC operations; validate A3B separately |
-| QSA prompt/decode kernels | Multiple QSA prompt, decode, selector, top-k and KV TUs are mapped in P0-03 | **Mixed / not yet closed** | Per-wrapper audit of TMA, cluster, mbarrier, shared memory, tile size and fallback |
-
-The presence of `launch_pdl` plain-launch behavior below SM90 does not make a kernel that contains TMA or cluster operations Ada-compatible. The device body and the public caller must both be safe.
+| A3B dense INT8-row projections | `dense_tc()` and `dense_tc_pair()` select `dense_sk()` when `kNativeI8Row` and `dense_sk_supported()` pass; A3B input width is 2048 | **LIKELY existing Ada fallback**; per-output widths/alignment still to close | Enumerate every A3B projection; prove n_out multiple-of-8, alignment and format. Prevent Dense TC fallback if predicates fail |
+| QSA half-query projection | `record_qsa.cpp` requires `N==2560`; A3B is `N==2048` and follows regular `dense_proj` | **NOT an A3B blocker**; separate `kFlash` path | Keep a separate Flash-Next audit; validate A3B regular dense/SK path |
+| GDN middle-chain fusion | `hc_fused_supported()` accepts only compute major 12; `mid_chain_init()` logs unfused fallback on other devices | **CONFIRMED fused path excluded on SM89; unfused integration still open** | Keep fusion disabled and verify the actual unfused A3B path through HC FP8 and recurrence |
+| A3B HC FP8 | `gr_read()` and A3B `fused_gr` route FP8 rows to `hc_fp8_mix_read(T=1)`; stream path avoids TMA but uses block-scaled MXFP8 MMA | **CONFIRMED mandatory Ada gap** | Replace block-scaled MMA with standard E4M3 `mma.sync` or a validated fallback; preserve row/segment scales |
+| HC8 alternate path | `hc8_down_kernel` is cluster-based; standard A3B FP8 pack is checked by `hc_fp8_mix_has` first | **NOT standard A3B path; alternate fallback risk** | Do not select HC8 on SM89 unless capability-safe block-local variant exists |
+| GDN recurrence | Below SM90, `rec_kernel` / `rec_seg_kernel` are omitted; ordinary host wrappers still choose `RecK` / `SegK`; split APIs exist | **CONFIRMED dispatch gap** | Route all A3B normal and segmented recurrence paths through `dec_gdn_rec_split` / `dec_gdn_rec_seg_split` on SM89 |
+| QSA sparse/indexer/KV | A3B QSA call graph uses normal dense projections, block selection, KV resolve and attention | **PARTIAL** | Complete all remaining caller and format checks for selection, resolve, gather and attend |
+| GDN projection and state | QKV/gate/output are dense projections followed by recurrence and state update | **PARTIAL** | Close dense-SK projection predicates and split recurrence; validate state parity |
+| KV cache lifecycle | FP16 and INT8 model-supported KV paths | **PARTIAL** | Map append/resolve/gather/attend and verify state update/reset |
 
 ## 4. KV-cache contract
 
