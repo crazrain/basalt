@@ -97,9 +97,11 @@ struct Prefill::Run::Chunk::Experts {
     const int mmq_gt = lay.native ? lay.fmt[(size_t) l].gu_type : 42;
     const int mmq_dt = lay.native ? lay.fmt[(size_t) l].d_type : 42;
     const int mmq_ut = lay.native ? lay.fmt[(size_t) l].up_type : 42;   // the up rows' type
-    // NVFP4 experts: FP4 block-scaled tensor cores, read in place from the blobs
+    // NVFP4 experts: FP4 block-scaled tensor cores, read in place from the blobs. The FP4 tensor-core and
+    // fused-flat paths are sm_120a; below it (Ada) NVFP4 runs on integer MMQ, so fp4_l is off and Group's
+    // compute() takes compute_mmq.
     const bool fp4_l = use_mmq && lay.native && mmq_gt == GGML_TYPE_NVFP4 && mmq_dt == GGML_TYPE_NVFP4 &&
-                       lay.fmt[(size_t) l].tail != 0 && T >= FP4_MIN_TOKENS;
+                       lay.fmt[(size_t) l].tail != 0 && T >= FP4_MIN_TOKENS && fp4::tma_fits((int) N, (int) FF);
     const bool fused_nat = use_mmq && stream_all && lay.native && fused::native_supported(mmq_gt, mmq_dt, mmq_ut);
     const bool fused_l = (use_mmq && stream_all && !lay.native && fused::enabled()) || fused_nat;
     // GPU-grouped host-sync-free flat NVFP4 path: eliminates per-layer cudaStreamSynchronize and CPU scatter.
