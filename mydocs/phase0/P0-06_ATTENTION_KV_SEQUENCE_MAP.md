@@ -84,11 +84,12 @@ The prompt and decode attention wrappers route `kA3bShape` to the `q4_moe` atten
 No new cluster/top-k or attention kernel is indicated for the first A3B SM89 port. Keep the regular projection, TF32/BF16/generic block-score selection, non-cluster top-k fallback and ordinary FP16/async-copy attention.
 
 Required proof during implementation:
-1. Assert that SM89 top-k takes the non-cluster path for one-token decode and that no cluster launch is attempted.
+1. Assert that SM89 top-k takes the non-cluster path for one-token decode and that no cluster launch is attempted; compare register and wide fallbacks across short and long contexts. The optional --cluster-512k test is not an Ada gate.
 2. Compare selected block IDs, tie-breaking and order, not just final attention output.
-3. Compare prompt-union attention and decode attention outputs at A3B geometry.
+3. Compare prompt-union attention, oversized-union split-D fallback, per-query prompt fallback and decode attention outputs at A3B geometry against an independent FP64 reference.
 4. Validate the complete KV lifecycle—append, selected-block resolve, gather, attention, state commit and reset—for FP16 and INT8 KV.
-5. Verify that the A3B shape dispatch uses the intended `q4_moe` head geometry and the dedicated matching indexer specialization only where its dimension assertion holds.
+5. Verify that the A3B shape dispatch uses the intended q4_moe head geometry and the dedicated matching indexer specialization only where its dimension assertion holds.
+6. Keep the existing qsa_prompt_attn_parity result distinct from prompt-union evidence: that test covers qsa_prompt_attn_batch, not qsa_prompt_attn_union.
 
 The QSA architecture finding is source-level compatibility, not physical RTX 4090 validation.
 
