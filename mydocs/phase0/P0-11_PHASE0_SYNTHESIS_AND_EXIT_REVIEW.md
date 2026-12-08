@@ -68,39 +68,37 @@ The TMA mode under `dec_moe_vram` is not the default A3B route under the inspect
 P0-04: finish architecture-specific dependencies
    |
    v
-PH1-01: build target / SM89 primary selection
+WP-01: build target / SM89 primary selection + PH1-16 compile isolation
    |
    v
-PH1-02: central runtime capability and dispatch boundary
+WP-02: central runtime capability and dispatch boundary
    |
    v
-PH1-03: Ada kernel alternatives
-   |     - dense TC fallback
-   |     - QSA mid projection
-   |     - GDN split and unfused path
-   |     - HC block-local path
+WP-03: Ada kernel alternatives (PH1-03..08, PH1-13..15)
+   |     - dense-SK fallback
+   |     - HC FP8 per-tensor MMA
+   |     - GDN prompt CTA barrier + split decode recurrence
+   |     - QSA union / split-D parity
    |     - NVFP4 prefill MMQ and decode grouped DP4A
+   |     - W8A8 output-head DP4A target
    |
-   +------> PH1-04: A3B loader and pack formats
+   +------> WP-04: A3B loader and pack formats (PH1-09)
                     |
                     v
-             PH1-05: QSA/GDN/KV/PLE + text prefill
+             WP-05: QSA/GDN/KV/PLE + prompt sequence acceptance
                     |
                     v
-             PH1-06: MoE decode + residency
+             WP-06: MoE decode + expert profile/cache/RAM (PH1-07, PH1-17)
                     |
                     v
-             PH1-13: W8A8 head Ada target split
+             WP-07: one-GPU, one-slot text serving (PH1-10)
                     |
                     v
-             PH1-07: one-GPU, one-slot text serving
+             WP-08: correctness / sanitizer / quality /
+                    memory / performance / SM120+121 regression (PH1-11)
                     |
                     v
-             PH1-08: correctness / sanitizer / quality /
-                     memory / performance / SM120+121 regression
-                    |
-                    v
-             PH1-09: Flash-Next and optional capabilities
+             WP-09: Flash-Next and optional capabilities (PH1-12)
 ```
 
 Some kernel tasks can be developed independently, but model-level acceptance must not bypass their prerequisite evidence.
