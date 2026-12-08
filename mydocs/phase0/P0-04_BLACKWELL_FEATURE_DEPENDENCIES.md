@@ -1,0 +1,156 @@
+# P0-04 — SM90+ Feature Dependencies and SM89 Alternatives
+
+**Status:** PARTIAL — core Qwen4Exp paths and Ada reference port inspected; remaining model-specific paths and complete runtime dispatch matrix remain  
+**Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
+**Reference port:** `nixcat-dev/adamant` Ada port commit `043b67fa02b4b8552872b1969aafc7741b6f0898` (2026-11-02)
+
+## 1. Executive finding
+
+Native SM89 primary-GPU support remains a viable engineering target. The current Basalt source is not ready to run on SM89 by changing only `CMAKE_CUDA_ARCHITECTURES`: several production paths still select kernels whose device bodies are compiled only for SM90+ or explicitly trap below SM90, and some model dispatch gates check format/shape but not the GPU capability.
+
+The most important distinction is that **Ada supports FP8 and INT8 Tensor Core operations, but it does not support the SM90+ TMA, Thread Block Cluster, or distributed-shared-memory facilities used by a number of current pipelines**. Ada also lacks the native FP4 Tensor Core operation used by the current NVFP4 prompt path. These differences call for alternate schedules and kernels, not abandonment of the model formats.
+
+The current CUDA Programming Guide's compute-capability matrix lists FP8 and INT8 Tensor Core acceleration for 8.9, but not FP4; it lists Thread Block Clusters, Distributed Shared Memory and TMA for 9.0+, not 8.x. It also lists a 99 KiB maximum shared-memory allocation per block for 8.9. See [NVIDIA CUDA Compute Capabilities](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html). The guide also documents hardware-accelerated global-to-shared `memcpy_async` from compute capability 8.0, while TMA is introduced at 9.0: [Advanced Kernel Programming](https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/advanced-kernel-programming.html) and [Asynchronous Data Copies / TMA](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/async-copies.html).
+
+## 2. Ada capability boundary
+
+| Facility / datatype | SM89 status | Port implication |
+|---|---|---|
+| FP16 / BF16 Tensor Core MMA | Supported | Reuse where existing kernel uses SM80+ `mma.sync` and Ada-compatible layouts |
+| INT8 Tensor Core MMA | Supported | Strong candidate for dense and quantized fallback kernels |
+| FP8 Tensor Core | Supported | FP8 weights/activations may remain viable; TMA-dependent schedules need an alternate staging path |
+| Native FP4 Tensor Core / MXF4-NVF4 block-scaled MMA | Not supported | Do not dispatch the current native FP4 instruction on Ada; use integer MMQ, supported-format conversion, or another Ada kernel |
+| `cp.async` global-to-shared | Supported from SM80 | Suitable building block for replacing TMA pipelines |
+| Thread Block Clusters | Not supported on 8.9 | Cluster kernels need independent-CTA or multi-kernel decomposition |
+| Distributed Shared Memory / cluster shared mapping | Not supported on 8.9 | `map_shared_rank` and cluster barriers need a different data exchange strategy |
+| TMA / bulk tensor and bulk async copies | Not supported on 8.9 | Replace with `cp.async`, ordinary loads/copies, or staged multi-kernel execution |
+| SM90 grid dependency control / PDL | Not supported on 8.9 | Current PDL wrapper already has a plain-launch fallback; preserve its memory-ordering contract |
+
+This is an architectural feature matrix, not a claim that every existing kernel is automatically compatible merely because it uses a supported datatype or instruction family. The calling code, tile sizes, shared-memory requirements and exact instruction forms still matter.
+
+## 3. Source-level dependency matrix
+
+### 3.1 TMA, bulk-copy pipelines and tensor maps
+
+| Current Basalt path | Source evidence | Ada assessment | Required direction |
+|---|---|---|---|
+| FP8 A8 GEMM | `src/kernels/cuda/fp8_gemm.cu:110-178`, SHA `ec29588273f1ab14b05b0acd24e091216299571b` | Main `gemm()` path launches TMA schedules. A non-TMA `launch_fp8_a8_mma` variant exists for a limited SwiGLU schedule, but this is not yet a general fallback for all shapes/entrypoints. | Retain FP8 arithmetic; provide a complete non-TMA schedule and dispatch on device capability. |
+| Fused HC read | `src/models/qwen4exp/kernels/hc_fused.cu:1670-1700,1990-2075`, SHA `5d85c16b905ef78d12c9171da75b317e37209ae7` | Its device probe requires `major == 12`; the implementation constructs tensor maps and uses bulk tensor copies. It will not select this fast path on SM89. | Use a true Ada HC read implementation, not the SM120-only fused TMA route. |
+| Expert tile TMA | `src/kernels/cuda/expert_tma.cuh:277-325`, SHA `084dd2cee2ce6bd916655a62ffe2938ce1bab158` | `gate_up_tma` and `down_tma` compile their work only for `__CUDA_ARCH__ >= 900`; the lower-architecture body traps. | Use the existing non-TMA expert tile/MMQ/native grouped kernels where they cover the same format; otherwise build an Ada staging schedule. |
+| Qwen decode VRAM TMA | `src/models/qwen4exp/kernels/dec_moe.cuh:1410-1551`, SHA `662d5ce828e1d9c9a3b6eba6af65cf8dd395db2b`; host dispatch `dec_moe_host.cuh:407-430`, SHA `df829d0ba4d81bb94dd85401a751e53566764b5a` | A TMA implementation is explicitly SM90+, and the host rejects `kind == 1` when that implementation is not built. A non-TMA `dm_vram_pair_launch(..., false, ...)` path also exists. However the current verifier's `DecMoe::vram` field is initialized to -1 in `expert_resources.cpp:111`; its active positive-kind selection has not been located in this pass. | Keep the non-TMA implementation as a candidate, but finish tracing the selector before claiming this is an active default runtime path. |
+| Decode dense Tensor Core | `src/models/qwen4exp/kernels/dense_tc.cu:378-495` and other launch bodies, SHA `a64cbad359580b741ad2f85c0d611fb6d3809550` | Several device bodies compile only at SM90+ and use bulk async copies/mbarriers; the SM89 branch of the kernel wrapper is an explicit trap. | Replace this schedule with Ada-compatible `cp.async` + supported MMA or route to another proven projection backend. |
+
+**Important:** disabling TMA alone is insufficient when the surrounding kernel still executes an SM90-only instruction or relies on cluster/DSM coordination. Each pipeline must have its whole producer/consumer and synchronization contract replaced.
+
+### 3.2 Thread Block Clusters and distributed shared memory
+
+| Current Basalt path | Source evidence | Current fallback state |
+|---|---|---|
+| Qwen GDN recurrence | `src/kernels/cuda/gdn_window.cu:199-210,492-506,543-550`, SHA `44e41cc1b94a07fc3e287214daaa9258adfe5db0` | Cluster kernels are conditionally excluded below SM90. A separate `rec_split_kernel`, `rec_split_seg_kernel` and `dec_gdn_rec_split` / `dec_gdn_rec_seg_split` implementation exists, but ordinary call sites do not always select it. |
+| Qwen HC8 gated-residual | `src/models/qwen4exp/kernels/hc8_gr.cu:300-384`, SHA `3d3e8a2c62fc9e43f886a5dd0c219a8983b1aad0` | `hc8_down_kernel` uses `__cluster_dims__(MAX_HC,1,1)` and cluster shared memory. The host entrypoint has no SM89-specific CTA fallback. |
+| DeepSeek indexer | `src/models/deepseek41/kernels/attn_index.cu:270-325`, SHA `22f3e50ef94291338bba874cbf366290e67e5a96` | `index_key_kernel` explicitly distributes one projection across a cluster and reads partials with `map_shared_rank`. A complete Ada launch alternative has not been confirmed. |
+| Inkling fused window attention | `src/models/inkling2/kernels/attn.cu:1440-1535`, SHA `dc90697a276b0d7b0a26f4e2fb3af543310a0476` | `attn_fused_kernel` uses an 8-CTA cluster to prepare, split and merge attention. Other multi-kernel attention paths exist, but the exact Ada selection gate needs tracing. |
+| Qwen HC fused / TMA path | `src/models/qwen4exp/kernels/hc_fused.cu` | It is already excluded by its SM120-only runtime probe; the subsequent HC8 fallback is itself cluster-based (see §4.2). |
+
+A cluster fallback must preserve cross-CTA reduction order, state ownership, barriers and output layout. Replacing `map_shared_rank` with a local barrier is not sufficient when the algorithm depends on data produced by another CTA.
+
+### 3.3 Dense TC and GDN dispatch: confirmed Ada blocker
+
+The current Qwen verifier has an important runtime-selection gap:
+
+- `include/basalt/kernels/gdn_window.hpp:114`, SHA `f48b87b2978ac700d013c2821dab1f89ba5f0e0a`, defines `dec_gdnf_mode()` as the fixed value **3**.
+- `src/models/qwen4exp/decode/verify/record_gdn.cpp:85-109,128-179`, SHA `4829652a77dc9ebf8f352576f2cafaf8a6c7b9a5`, uses format/shape support to determine `pair_ok` and then calls `dense_tc_pair` when it is true.
+- `src/models/qwen4exp/kernels/dense_tc.cu:1511-1528,1589-1608` checks supported types, widths, alignment and shared-memory size. Those support functions do not check compute capability.
+- `dense_tc.cu`'s actual kernel bodies are SM90-gated; the older-architecture device body traps. This is therefore not a safe SM89 dispatch contract.
+- The normal GDN recurrence lambda in `record_gdn.cpp` calls `dec_gdn_rec` or `dec_gdn_rec_seg`. The split implementations are used only in specific branches. The ordinary cluster kernels are the default path when the split branch is not selected.
+
+**Conclusion: CONFIRMED compatibility gap.** The current verifier can satisfy its format/shape tests and still enter an SM90-only Dense TC/cluster path. Phase 1 must add capability-aware dispatch and use the existing split recurrence where correct, while providing an Ada Dense TC alternative or a format-compatible generic projection path. A mere SM89 CMake allowlist change would not fix this.
+
+### 3.4 HC8 fallback: confirmed gap with an older Ada precedent
+
+- `src/models/qwen4exp/kernels/hc_fused.cu:1810-1814` returns `hc8_enabled() == true`; its TMA fused route separately requires `major == 12`.
+- `src/models/qwen4exp/kernels/fused_gr_body.inc:658-711`, SHA `190e484b6fdddd18a69368a0294b352d21c0b01a`, tries `hc8_gr_read_multi` before the older per-kernel fallback for single-token and multi-token reads.
+- `hc8_gr_read_multi` launches the current cluster-based `hc8_down_kernel` and `hc8_up_kernel` for its supported layouts; there is no SM89 capability gate on the `hc8_enabled` decision.
+
+**Conclusion: CONFIRMED compatibility gap.** When the SM120 TMA fused-HC path rejects an Ada device, the fallback can still choose a cluster-based HC8 implementation. It needs an Ada variant or a dispatch to a genuinely non-cluster path.
+
+The older Ada implementation in Adamant demonstrates one viable design: independent CTAs compute HC8 down/up tiles with local shared-memory reductions, avoiding the cluster's remote shared-memory exchange. This is a useful algorithmic precedent, not a source file to copy: current Basalt has newer shapes, call graphs and arithmetic contracts that require fresh mapping and parity.
+
+### 3.5 NVFP4 prompt experts: confirmed format dispatch gap
+
+- `src/models/qwen4exp/prefill/experts.hpp:95-106`, SHA `bce1948351604078e58cc36d58c393226d98d142`, sets `fp4_l` from the expert format, tail-scale metadata and token threshold. The decision does not check the active GPU capability.
+- `src/prefill/moe_fp4.cu:40-65`, SHA `9afbc6b000ef5165fa0aa36994b07b0f00f1b665`, defines the native `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X...` operation.
+- `expert_fp4.cpp:14-80`, SHA `dd17c2e00c63a694758f08a3ad3698163400204e`, sends this path through `fp4::run_batch`; `fp4::tma_fits` only determines whether an additional TMA down-product staging path fits. Turning that boolean off does not replace the FP4 Tensor Core instruction.
+- `expert_mmq.cpp:14-46`, SHA `cf1e16dc1967666c10824f7c3e45c435b6250546`, contains the alternative MMQ setup: Q8_1 activation quantization plus grouped integer MMQ products when `fp4_l` is false.
+
+**Conclusion: CONFIRMED compatibility gap.** The current NVFP4 selection is format/length-based rather than architecture-based. On SM89 it must avoid the native FP4 Tensor Core path and route NVFP4 blobs through a supported integer MMQ or conversion implementation. The on-disk NVFP4 format need not necessarily change.
+
+The Adamant Ada documentation explicitly describes this strategy: NVFP4 prompt experts use integer MMQ, with different activation rounding and larger scratch requirements. That is a concrete trade-off to validate with quality and long-prompt memory tests, not a claim of bitwise equivalence.
+
+### 3.6 PDL and sampler: reusable fallbacks already present
+
+| Feature | Evidence | SM89 status |
+|---|---|---|
+| Programmatic dependent launch (PDL) | `include/basalt/kernels/pdl.hpp:1-100`, SHA `753d568cdafe7e81d3cda8890b0cde6167e458e3` | **CONFIRMED fallback.** Device `pdl_wait` / `pdl_launch_dependents` compile to no-ops below SM90; `launch_pdl` checks both device capability and kernel binary support and uses an ordinary launch where PDL is unavailable. Preserve the documented read-after-write/wait contract. |
+| Cluster greedy argmax | `src/kernels/cuda/sampler.cu:168-187,1556-1593,1666-1675`, SHA `af4fff579c2a2f71a1f45df70f01e9cc5c568e53` | **CONFIRMED fallback.** Cluster kernels are trap stubs below SM90; the host launcher requires device major >=9, a compatible kernel binary and cluster occupancy. The normal sampler continues with its single-block path when the cluster path is not selected. |
+
+These are positive examples of the desired design: capability is checked at the point of dispatch, and a fully valid non-cluster implementation remains available. Adamant's earlier removal of PDL from some paths should not be copied wholesale when current Basalt already has a guarded plain-launch fallback.
+
+### 3.7 FP8: keep the datatype, replace TMA schedules where necessary
+
+SM89 supports FP8 Tensor Core acceleration according to NVIDIA's compute-capability table. The limitation is the current transfer/schedule implementation, not FP8 as a datatype.
+
+- `src/kernels/cuda/fp8_gemm.cu:110-178` exposes both TMA and a non-TMA `launch_fp8_a8_mma` route, but the ordinary `gemm()` wrapper chooses TMA schedules. The non-TMA path is currently visible for a limited SwiGLU schedule, not yet a full general replacement.
+- `src/models/qwen4exp/kernels/hc_fp8_mix.cu` is built around the FP8 TMA utilities and requires its own Ada schedule review.
+- FP8 support must therefore be classified per entrypoint and matrix shape. Do not disable all FP8 formats simply because the current FP8 GEMM wrapper uses TMA.
+
+## 4. Adamant: proven SM89 precedent, but an older Basalt generation
+
+Adamant proves that a Basalt-derived Qwen inference engine can be built and exercised on an RTX 4090 with an SM89-primary target. It is not a patch set for the current Basalt source tree.
+
+### 4.1 What the port demonstrated
+
+The historical Ada retarget commit is [`043b67fa02b4b8552872b1969aafc7741b6f0898`](https://github.com/nixcat-dev/adamant/commit/043b67fa02b4b8552872b1969aafc7741b6f0898), dated 2026-11-02. Its commit description records these architectural changes:
+
+- Native FP4 expert tensor instructions replaced with integer MMQ operations.
+- Tensor-map/TMA staging replaced by local asynchronous-copy staging.
+- Distributed shared-memory / cluster exchange replaced by block-local or multi-kernel decomposition.
+- Some dependent-launch pipelines changed to ordered launches.
+- Device selection and tests retargeted to compute capability 8.9.
+
+That commit reports an RTX 4090 Release build, 67/67 CPU tests, 94/94 GPU tests, and successful memcheck/synccheck/racecheck for the stated test scopes. These are results for that historical Adamant source and its specific fixtures; they are not validation results for the current Basalt tree.
+
+Adamant's own [Ada execution and validation report](https://github.com/crazrain/adamant/blob/main/docs/precision/ada.md) still marks end-to-end quality and performance gates as open. It reports numerical changes from its NVFP4-to-MMQ route and increased scratch use for larger prompts.
+
+### 4.2 Why direct source transplantation is unsafe
+
+A tree/blob comparison between Adamant `main` (`23eb5fb9da20bcc309afd7861fb674886ca9ac1e`) and the pinned current Basalt source found 924 paths present in both trees, but only 253 shared paths have identical Git blob IDs; 671 shared paths differ. There are also 1,272 paths only in the current Basalt tree and 166 only in Adamant.
+
+The same-path Qwen4Exp comparison is especially divergent: 211 common paths, 30 identical blobs, 181 changed blobs, plus 36 current-Basalt-only Qwen4Exp paths. This is a design-history comparison, not a compatibility proof.
+
+**Use Adamant for algorithmic precedents, test design and known trade-offs. Do not copy its older Qwen/CMake implementation as if it were a current-Basalt patch.** Every candidate must be reconciled against the current source's shape tables, model adapters, prompt/decode call graphs, data layouts, and exact arithmetic contract.
+
+## 5. Prioritized SM89 work candidates
+
+| Priority | Current gap | Existing asset / precedent | Required Phase 1 design item |
+|---|---|---|---|
+| P0 | Qwen Dense TC / GDN mode selects SM90-only kernels without a compute-capability gate | Existing split GDN kernels; Adamant integer-MMA Dense TC | Add explicit Ada dispatch and a non-TMA Dense TC implementation; route GDN through split recurrence where needed |
+| P0 | HC8 fallback is cluster-based after the SM120-only fused HC path rejects the device | Adamant's block-local HC8 implementation | Port/rebuild the local-CTA HC8 algorithm against current Basalt shapes and prove parity |
+| P0 | NVFP4 prompt path is selected without an architecture gate | Existing MMQ integer expert path; Adamant's NVFP4-to-MMQ strategy | Select MMQ on SM89 before allocating/quantizing FP4 scratch; quantify rounding, memory and performance changes |
+| P1 | FP8 GEMM and HC-FP8 schedules depend on TMA in their normal route | FP8 is supported on SM89; some non-TMA MMA wrappers already exist | Complete non-TMA scheduling and runtime entrypoint selection |
+| P1 | DeepSeek/Inkling/GLM/Qwen attention and indexer code contains cluster/TMA paths | Per-model multi-kernel / split alternatives may exist | Map each actual callsite and fallback before declaring a model SM89-ready |
+| P1 | Qwen VRAM TMA `kind==1` path lacks a proven Ada selector | Non-TMA decode VRAM kernel family exists | Trace who assigns `DecMoe::vram` and ensure the selected kind cannot request unavailable TMA |
+| P2 | 99 KiB SM89 per-block shared-memory ceiling can invalidate Blackwell tile assumptions | Smaller CTA tiles and more stages/kernels | Audit every opt-in shared-memory request and resource/occupancy calculation |
+
+## 6. Remaining P0-04 evidence required
+
+This report is deliberately **PARTIAL**. The following work remains before P0-04 can close:
+
+1. Complete the runtime caller/guard matrix for every TMA, cluster, DSM and SM90-only instruction occurrence in the model-specific TUs, including DeepSeek, GLM, Hy4, Inkling, ERNIE, Gemma and Qwen.
+2. Trace `DecMoe::vram`'s positive-kind selector; the inspected `dm_init` sets it to -1, so do not assume the TMA VRAM kernel is active in the default verifier.
+3. Finish FP8 and QSA/MLA non-TMA alternative coverage by exact shape and format.
+4. Map the current Qwen model shape table (Flash-Next, 35B-A3B and other supported shapes) to each Ada replacement kernel and identify unsupported combinations explicitly.
+5. Record per-kernel shared-memory, block/cluster geometry, numerical reduction-order and capture constraints for the eventual Phase 1 design.
+6. Link the final feature results into P0-05 quantization, P0-06 attention/KV, P0-07 MoE, P0-08 memory and P0-09 model compatibility.
+
+No C/C++/CUDA source, CMake, workflow, model artifact or runtime behavior was changed. No configure, build, test, benchmark or inference operation was run for current Basalt during this investigation.
