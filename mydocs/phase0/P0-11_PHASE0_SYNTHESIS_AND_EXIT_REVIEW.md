@@ -110,13 +110,14 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-04 | High | A3B NVFP4 grouped decode is not physically proven | Generic NVFP4/DP4A route exists in source | Compile/execute exact path on SM89; compare with CPU/reference |
 | R-05 | Medium | Mandatory A3B projection coverage through `dense_i8` section must be confirmed | Loader/placement contract satisfies Dense-SK width, alignment and output-row predicates | Enumerate projection names and verify physical SM89 Dense-SK parity; no new kernel expected unless a tensor bypasses this path |
 | R-06 | Medium | QSA half-query fused projection is a separate 2560-wide path | A3B `N=2048` does not select `qsa_qproj_half` | Keep Flash-Next's 2560-wide path as an independent track |
-| R-07 | Critical | GDN ordinary recurrence wrappers still choose cluster RecK/SegK while those device bodies are excluded below SM90 | Split recurrence APIs exist but are selected only in specific caller branches | Route all SM89 normal and segmented A3B recurrence through split kernels; verify state parity |
-| R-08 | Critical | Standard A3B HC FP8 stream path uses block-scaled MXFP8 MMA even though T=1 avoids TMA | `hc_fp8_mix_read` is mandatory for the standard FP8 pack; Ada supports per-tensor but not block-scaled FP8 | Implement standard E4M3 MMA or validated fallback; preserve segment/row scales |
-| R-09 | High | HC8 alternate fallback launches Cluster operations | Standard FP8 pack normally avoids HC8; fallback/alternate pack could enter it | Keep HC8 inaccessible on SM89 unless an Ada implementation is selected |
-| R-10 | High | QSA KV lifecycle, pinned-host streaming and long-context capacity are not physically validated | Mode 0 full-VRAM and mode 1 pinned-host streaming are source-mapped; 1M K/V floor is 20 GiB FP16 or 10.3125 GiB INT8 across 10 layers | Validate FP16/INT8 append/gather/session parity, streaming resolve/copy/counters, pinned RAM use, PCIe latency and full memory ledger; do not claim 1M full-resident FP16 |
-| R-11 | High | 24 GB memory fit is unknown | Tiering is source-mapped, not measured | Measure VRAM/RAM/PCIe/SSD and context/slot configuration |
-| R-12 | High | Hosted CI is not a physical SM89 GPU validator | Existing CI primarily covers CPU tests and architecture packaging | Add authorized physical RTX4090 validation and retain SM120/121 regression |
-| R-13 | Medium | Flash-Next and optional features can expand scope | `kFlash` and A3B have distinct model shapes and pack contracts | Keep Flash-Next, drafting, vision/video and long context outside first A3B gate |
+| R-07 | Critical | A3B prompt GDN uses an SM90-only mbarrier-init fence scope | `gdn_prompt.cu:491` issues `fence.mbarrier_init.release.cluster` after initializing CTA-local mbarriers | Establish a correct CTA-local Ada initialization/order sequence; compile and validate the production prompt kernel on SM89 |
+| R-08 | Critical | GDN decode ordinary recurrence wrappers still choose cluster RecK/SegK below SM90 | Split recurrence APIs exist but are selected only in specific caller branches | Route all SM89 normal and segmented A3B decode recurrence through split kernels; verify state parity |
+| R-09 | Critical | Standard A3B HC FP8 stream path uses block-scaled MXFP8 MMA even though T=1 avoids TMA | `hc_fp8_mix_read` is mandatory for the standard FP8 pack; Ada supports per-tensor but not block-scaled FP8 | Implement standard E4M3 MMA or validated fallback; preserve segment/row scales |
+| R-10 | High | HC8 alternate fallback launches Cluster operations | Standard FP8 pack normally avoids HC8; fallback/alternate pack could enter it | Keep HC8 inaccessible on SM89 unless an Ada implementation is selected |
+| R-11 | High | KV and PLE lifecycle not fully validated | FP16/INT8 KV; IQ4_NL PLE source paths exist | Close append/read/resolve and direct/RAM PLE correctness |
+| R-12 | High | 24 GB memory fit is unknown | Tiering is source-mapped, not measured | Measure VRAM/RAM/PCIe/SSD and context/slot configuration |
+| R-13 | High | Hosted CI is not a physical SM89 GPU validator | Existing CI primarily covers CPU tests and architecture packaging | Add authorized physical RTX4090 validation and retain SM120/121 regression |
+| R-14 | Medium | Flash-Next and optional features can expand scope | `kFlash` and A3B have distinct model shapes and pack contracts | Keep Flash-Next, drafting, vision/video and long context outside first A3B gate |
 
 ## 6. Phase 0 exit checklist
 
@@ -125,9 +126,9 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | Exact source baseline and build/test topology | COMPLETE |
 | Primary vs peer architecture distinction | COMPLETE |
 | CUDA translation-unit and device-header inventory | COMPLETE |
-| All mandatory A3B Blackwell-only dependency/caller chains, including HC FP8 and GDN recurrence dispatch | OPEN — P0-04 PARTIAL |
+| All mandatory A3B Blackwell-only dependency/caller chains, including prompt/decode GDN, HC FP8 and NVFP4 dispatch | OPEN — P0-04 PARTIAL |
 | A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
-| QSA/GDN/KV prefill/decode state lifecycle | OPEN — P0-06 IN_PROGRESS |
+| QSA/GDN/KV prefill/decode state lifecycle, including the prompt GDN mbarrier sequence | OPEN — P0-06 IN_PROGRESS |
 | A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
 | Memory ownership, copy completion and capacity model, including QSA KV floors and pinned streaming | OPEN — P0-08 IN_PROGRESS |
 | Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
