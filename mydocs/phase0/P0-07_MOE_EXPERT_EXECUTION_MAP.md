@@ -144,8 +144,8 @@ Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's d
 | P0 | Verify CPU AVX2/AVX-512 fallback | Same input/blob produces reference-equivalent output; tier accounting is visible |
 | P1 | Verify VRAM/host/PCIe expert movement and synchronization | No stale blob, scale-tail loss, ring reuse race or wrong expert placement |
 | P0 | Validate shared-expert prompt K=512 through PH1-18 | Gate/up and down complete without TMA; scales and StoreBF16 epilogue match reference |
-| P0 | Validate shared-expert single-token decode through shared_expert / native_mmvq | K=512 down and per-layer legacy gate/up/down formats run on SM89 with parity |
-| P0 | Validate shared-expert multi-token verify through shared_expert_multi / _rows | Supported windows run on SM89 with parity and correct Q8_1 row ordering |
+| P0 | Validate shared-expert single-token decode through `shared_expert` | Standard-pack kNativeI8Row gate/up and K=512 I8Row SwiGLU-down pass T=1..3 on SM89 with parity |
+| P0 | Validate shared-expert multi-token verify through `shared_expert_multi` / `_rows` | T=1..3 fused I8Row down, T>3 Q8_1/native-MMVQ fallback, 320-row chunks and row ordering pass on SM89 |
 | P2 | Evaluate a dedicated Ada NVFP4 kernel | Only proceed when end-to-end measurement shows MMQ is a material bottleneck |
 
 ## 7. Required invariants
