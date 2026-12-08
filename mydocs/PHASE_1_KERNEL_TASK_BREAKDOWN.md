@@ -36,12 +36,12 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-07 | NVFP4 decode and expert tiers | PH1-02 | P0 | A3B 2048×512 grouped decode works and tier accounting is correct |
 | PH1-08 | QSA, KV and sequence lifecycle | PH1-02, PH1-03 | P0 | A3B attention and state lifecycle run on Ada-safe paths |
 | PH1-09 | A3B loader, PLE, embedding and head | PH1-01, PH1-02 | P0 | Standard pack loads without expert or HC re-quantization |
+| PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
 | PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13 | P0 | One RTX 4090 / one slot / text-only generation |
 | PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
-| PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
 
-Work items PH1-03 through PH1-09 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface. The merge order remains dependency-gated.
+Work items PH1-03 through PH1-09 and PH1-13 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface; PH1-13 also depends on the PH1-09 head_i8 loader contract. The merge order remains dependency-gated.
 
 ---
 
