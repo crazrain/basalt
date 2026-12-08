@@ -57,12 +57,42 @@ Required measurements:
 - CPU-served expert count/rows and time.
 - Pinned vs pageable host allocation size.
 - PLE resident bytes, page faults/read throughput and direct-I/O latency.
-- KV bytes per token, context length and active slot count.
+- KV bytes per token, context length, active slot count, residency mode (fully resident vs pinned-host streaming) and pinned host mirror bytes.
 - Scratch and graph-pool peaks during prefill, verify and decode.
 - PCIe bytes, transfer count, transfer latency and overlap ratio.
 - Allocation failures and cache eviction/reload behavior.
 
 Do not publish a “fits on 24 GB” conclusion until all components have been measured in the same run.
+
+## 4.1 A3B QSA KV-cache lower-bound calculation
+
+The 10 QSA layers dominate a material part of long-context memory. A3B uses 2 KV heads with head dimension 256 and 10 QSA layers.
+
+| Format | Calculation per QSA layer | Across 10 QSA layers |
+|---|---|---:|
+| FP16 | 2 KV heads × 256 values × 2 bytes × K/V 2 | 2,048 B/token/layer; 20,480 B/token total |
+| INT8 | K/V codes: 2 × 256 bytes; scales: K/V × 2 heads × 4 groups × 2 bytes (group size 64) | 1,056 B/token/layer; 10,560 B/token total |
+
+| Context | FP16 K/V only | INT8 K/V only |
+|---:|---:|---:|
+| 8K | 160 MiB | 82.5 MiB |
+| 32K | 640 MiB | 330 MiB |
+| 128K | 2.5 GiB | 1.289 GiB |
+| 262,144 | 5 GiB | 2.578 GiB |
+| 1,048,576 | 20 GiB | 10.3125 GiB |
+
+These figures exclude indexer pooled-key state, tails/dead rows, page tables, position/RoPE arrays, attention scratch, graph pools, allocator overhead and additional active sessions. They are K/V format-size floors, not measured process allocations.
+
+**Capacity consequence:** 1M-context FP16 with every QSA K/V page resident would consume about 20 GiB before model weights, routed-expert cache or other buffers. That is not a valid fully resident first-port configuration for a 24 GB RTX 4090. INT8 at 10.3125 GiB is also only the K/V floor and does not prove full-model fit.
+
+### KV residency and pinned-host implications
+
+- QsaState mode 0 is the default fully VRAM-resident mapping when no positive resident-window limit is configured.
+- Mode 1 is explicit streaming: the complete logical K/V mirror is allocated in pinned mapped host RAM, while the configured resident window is held in VRAM. The source minimum is 20,480 cells per QSA layer.
+- With four cells per page, the 20,480-cell minimum equals 5,120 pages per QSA layer.
+- The stream resolver and data movement use ordinary CUDA resolve/copy kernels and 16-byte uint4 transfers; this is not TMA.
+- For 1M context, the pinned host mirror's K/V lower bound is also 20 GiB FP16 or 10.3125 GiB INT8 across all 10 QSA layers. Include it in host RAM accounting alongside the CPU expert pool, model backing, PLE RAM mode and OS/runtime allocations.
+- “Streaming is source-implemented” does not mean 1M context is feasible: PCIe throughput, pinning limits, indexer state, scratch and full model weights remain to be measured.
 
 ## 5. Initial operating sequence
 
@@ -70,7 +100,7 @@ Do not publish a “fits on 24 GB” conclusion until all components have been m
 2. Start with a bounded expert cache and a short context. Record GPU/CPU tier split rather than attempting to pin all experts.
 3. Validate NVFP4 expert blobs and tails through GPU and CPU tiers.
 4. Measure PLE `direct` and `ram` as separate configurations; do not combine the results.
-5. Establish FP16 KV baseline, then INT8 KV.
+5. Establish FP16 KV baseline, then INT8 KV; at 1M context, do not attempt fully resident FP16 on the 24 GB card.
 6. Add longer contexts and more slots only after per-token KV and scratch growth are known.
 7. Consider draft and vision allocations only after core text inference has passed.
 
@@ -91,7 +121,8 @@ Do not publish a “fits on 24 GB” conclusion until all components have been m
 
 - [ ] Map every A3B model allocation and tier owner.
 - [ ] Trace the runtime expert-cache budget and residency planner inputs.
-- [ ] Trace pinned, mapped, direct-I/O and async transfer lifetimes.
+- [ ] Trace pinned, mapped, direct-I/O and async transfer lifetimes, including the QSA mode-1 pinned mirror and kv_stream_resolve copy completion.
+- [ ] Include A3B's 10-layer QSA KV byte floors in context/residency budgets; do not infer 1M full-resident capacity from K/V-only math.
 - [ ] Identify every TMA/cluster-dependent copy or synchronization stage.
 - [ ] Record shared-memory limits for each critical Ada tile.
 - [ ] Define reproducible one-GPU/one-slot measurement configurations.
