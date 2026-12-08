@@ -111,6 +111,8 @@ For every hit, record:
 
 Exit condition: every identified Blackwell dependency has a documented SM89 disposition or remains an explicit blocker.
 
+Latest investigation batch (see P0-04 report §§3.9–3.11): added Qwen QSA middle-projection and GDN middle-chain analysis, plus GLM KDA and sparse-MLA call-path review. QSA projection is a confirmed SM90-only kernel with an unresolved caller-level fallback; GDN middle-chain has a confirmed SM90-only fused kernel and an initialization-time unfused fallback whose full SM89 safety remains unresolved. GLM KDA and sparse MLA wrappers are likely Ada-friendly ordinary-CTA paths, pending shared-kernel and runtime validation. P0-04 remains PARTIAL until the remaining model, format, loader, dispatch and fallback contracts are closed.
+
 ### P0-05 — Quantization and weight-format contracts
 **Purpose:** Separate file-format compatibility from kernel/hardware compatibility.
 
