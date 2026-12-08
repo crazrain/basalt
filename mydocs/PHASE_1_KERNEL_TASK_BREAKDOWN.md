@@ -1,0 +1,453 @@
+# Phase 1 — SM89 Kernel and Integration Task Breakdown
+
+**Status:** READY FOR IMPLEMENTATION PLANNING; no implementation is authorized by this document.  
+**Code source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
+**Primary acceptance target:** RTX 4090 / SM89, Qwen4-35B-A3B (`qwen4exp`, `kA3b`).  
+**Secondary:** Qwen3.8-Flash-Next (`kFlash`) after A3B acceptance.  
+**Companion:** [Phase 1 implementation blueprint](PHASE_1_IMPLEMENTATION_BLUEPRINT.md), [Phase 0 synthesis](phase0/P0-11_PHASE0_SYNTHESIS_AND_EXIT_REVIEW.md).
+
+This file converts the source findings into implementation-sized work items. File references are based on the pinned source baseline above. The task list is deliberately specific enough to create commits, but is not a patch plan that assumes every existing candidate is correct. Every source candidate must pass the acceptance conditions below on actual SM89 hardware before it is considered complete.
+
+---
+
+## 1. Global implementation invariants
+
+1. SM89 is a **primary GPU build/runtime target**. `PEER_ADA` remains a separate second-device code-generation path and cannot substitute for primary support.
+2. Keep SM120 and SM121 behavior, A-variant targets and runtime selection intact. Do not assign an Ada device the Blackwell `a-real` architecture variable.
+3. Capability selection must include actual device capability as well as format/shape eligibility. A passing shape predicate does not imply that the underlying instruction is legal.
+4. The standard Qwen4-A3B pack remains the first acceptance artifact. Preserve NVFP4 routed-expert blobs, their FP32 scale tails, INT8 dense rows, FP8 HC rows, IQ4_NL PLE, INT8 head and Q8_0 embeddings.
+5. **NVFP4 storage/execution compatibility is P0.** The first Ada route uses integer arithmetic (prefill MMQ and decode grouped DP4A); native Blackwell block-scaled FP4 acceleration is P2.
+6. The A3B HC FP8 path needs Ada's per-tensor FP8 MMA. Existing T=1 path bypasses TMA but still contains a Blackwell block-scaled MXFP8 instruction.
+7. GDN normal and segmented recurrence must explicitly select the split implementation on SM89. The split implementation's presence is not enough; current ordinary wrappers still select cluster variants.
+8. Do not silently use CPU fallback and count it as GPU success. Always report GPU, peer, PCIe and CPU-served expert work separately.
+9. Preserve prompt/decode state ordering, event dependencies, PDL behavior, scale application order, and session lifecycle.
+10. Every task closes with a source diff, a reproducible test, and an explicit no-regression result for the relevant existing SM120/SM121 path.
+
+## 2. Ticket dependency map
+
+| Task | Title | Dependency | Priority | Output |
+|---|---|---|---|---|
+| PH1-01 | Primary SM89 build and target topology | Phase 0 baseline | P0 | Build accepts 89; all mandatory TUs have correct code generation |
+| PH1-02 | Runtime capability contract | PH1-01 | P0 | One auditable primary-device capability policy |
+| PH1-03 | Dense INT8 row fallback closure | PH1-02 | P0 | All A3B dense projections use Dense-SK or another proven Ada path |
+| PH1-04 | HC FP8 Ada MMA | PH1-01, PH1-02 | P0 | Standard A3B HC FP8 works without block-scaled instruction or TMA |
+| PH1-05 | GDN split recurrence dispatch | PH1-02 | P0 | All A3B normal/segmented SM89 recurrence routes use split kernels |
+| PH1-06 | NVFP4 prefill dispatch | PH1-02 | P0 | All SM89 prompt sizes use MMQ, never direct Blackwell FP4 |
+| PH1-07 | NVFP4 decode and expert tiers | PH1-02 | P0 | A3B 2048×512 grouped decode works and tier accounting is correct |
+| PH1-08 | QSA, KV and sequence lifecycle | PH1-02, PH1-03 | P0 | A3B attention and state lifecycle run on Ada-safe paths |
+| PH1-09 | A3B loader, PLE, embedding and head | PH1-01, PH1-02 | P0 | Standard pack loads without expert or HC re-quantization |
+| PH1-10 | One-GPU text serving integration | PH1-03..09 | P0 | One RTX 4090 / one slot / text-only generation |
+| PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10 | P0 | Reproducible acceptance evidence |
+| PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
+
+Work items PH1-03 through PH1-09 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface. The merge order remains dependency-gated.
+
+---
+
+## 3. Detailed task specifications
+
+### PH1-01 — Primary SM89 build and target topology
+
+**Priority:** P0 / blocking  
+**Primary files:**
+- `CMakeLists.txt`
+- `cmake/target_arch.cmake`
+- `src/models/qwen4exp/qwen4exp.cmake`
+- Any target-local CMake modules identified in P0-02
+
+**Source facts:**
+- Root `cmake/target_arch.cmake` currently accepts only one primary capability, 120 or 121; x86-64 defaults to 120.
+- `PEER_ADA` appends SM89 code generation to a fixed peer-oriented source list. It does not set the primary architecture or `BASALT_CUDA_CC`.
+- Fourteen target properties explicitly use `${BASALT_CUDA_ARCH_A}` (120a-real/121a-real), including the FP8 TMA/MXFp8/NVFP4-oriented libraries and Qwen4Exp HC FP8 library.
+- Ordinary CUDA libraries inherit `CMAKE_CUDA_ARCHITECTURES`; a primary change therefore affects much more than the explicit peer list.
+- CI/release currently configure primary 120/121; no SM89 GPU lane exists.
+
+**Implementation intent:**
+1. Add SM89 as an accepted primary capability without overloading `BASALT_CUDA_ARCH_A`.
+2. Split architecture concepts into base primary capability, Blackwell-only A-variant capability and peer-device codegen.
+3. Keep 120a/121a libraries architecture-specialized. Do not make them silently compile as 89.
+4. Classify each mandatory A3B CUDA target/source as:
+   - common code compiled for SM89 and SM120/121;
+   - Ada-specific implementation;
+   - Blackwell-only implementation;
+   - optional/test/tool-only.
+5. Add or retain a separate target for A3B's Ada HC FP8 implementation; do not let the existing block-scaled HC kernel's inline PTX be assembled as the SM89 path.
+6. Review the MMQ NVFP4 object/instance target: ensure the MMQ kernel used on SM89 is actually compiled for 89 and linked into the A3B prefill target.
+7. Preserve `PEER_ADA` semantics and existing peer compilation flags independently of primary architecture.
+8. Keep the CUDA toolkit floor at 13.0 unless an API/ISA requirement proves a change is necessary; do not change the minimum speculatively.
+
+**Acceptance:**
+- Configure accepts one primary SM89 target and still rejects invalid or mixed primary lists according to the intended policy.
+- Generated compile commands show SM89 code for every P0 A3B kernel and no SM89 codegen assignment to Blackwell-only targets.
+- Existing SM120/SM121 architecture lists and target properties are unchanged.
+- Build graph does not omit the new Ada HC FP8 implementation or the NVFP4 MMQ instances.
+- Primary runtime target and `PEER_ADA` are independently testable.
+
+**Do not close on configure success alone:** verify the effective architecture on each mandatory translation unit, including source files included textually by `dec_moe_prelude.cuh`.
+
+### PH1-02 — Runtime capability contract
+
+**Priority:** P0 / blocking  
+**Primary files:**
+- `src/program/gpu_select.cpp`
+- `src/program/cli/gpu.cpp`
+- `src/program/generate/configure.cpp`
+- `src/core/device.cu`
+- Qwen4Exp launch wrappers and existing capability helpers
+
+**Implementation intent:**
+1. Separate build capability from runtime primary-device capability.
+2. Make the first selected/visible device's compute capability the primary dispatch input. Keep peer ordinal and peer capability independent.
+3. Define named predicates for at least:
+   - ordinary FP16/BF16 MMA;
+   - INT8 MMA / DP4A;
+   - per-tensor FP8 MMA;
+   - block-scaled FP8/MXFP8;
+   - block-scaled NVFP4/FP4;
+   - TMA / bulk tensor copies;
+   - thread-block clusters / DSM;
+   - shared-memory and launch-resource limits.
+4. SM89 capability must permit ordinary E4M3 per-tensor MMA and INT8/DP4A paths, while rejecting the block-scaled MXFP8/NVFP4 and TMA/cluster paths.
+5. Put the capability gate at exported wrapper/dispatch boundaries, before unsupported device code can be selected. Do not depend on a lower-level trap.
+6. Include model shape/format as a second eligibility test after hardware capability.
+7. Ensure error messages identify the missing capability and the selected fallback or explicitly state that no fallback exists.
+
+**Acceptance:**
+- Table-driven dispatch tests cover SM89, SM120 and SM121.
+- Negative tests prove block-scale, TMA and cluster-only wrappers reject SM89 before launch.
+- Positive tests prove standard FP8 per-tensor, INT8/DP4A and `cp.async` paths remain eligible.
+- The primary SM89 selection no longer depends on `PEER_ADA`.
+
+### PH1-03 — Dense INT8 row fallback closure
+
+**Priority:** P0  
+**Primary files:**
+- `src/models/qwen4exp/load/dense_i8.cpp`
+- `src/models/qwen4exp/kernels/dense_tc.cu`
+- `src/models/qwen4exp/kernels/dense_sk.cu`
+- `src/models/qwen4exp/decode/verify/record_gdn.cpp`
+- `src/models/qwen4exp/decode/verify/record_qsa.cpp`
+- `src/models/qwen4exp/decode/verify/record_moe.cpp`
+- `tests/models/qwen4exp/dense_i8_test.cpp`
+
+**Source facts:**
+- A3B dense projections are stored as INT8 codes plus FP32 row scales and loaded as `kNativeI8Row`.
+- `DenseI8::place()` checks tensor shape and 128-element dimension alignment.
+- `dense_tc()` / `dense_tc_pair()` already attempt `dense_sk()` when the native INT8-row format and the Dense-SK predicate pass.
+- `dense_sk_supported()` requires input width 2048 or 4096, output rows divisible by 8, valid pointer alignment, and a supported column count. Its A3B 2048-wide arithmetic is Q8_1 × INT8 using DP4A.
+
+**Implementation intent:**
+1. Enumerate every A3B dense projection name and actual `(n_in,n_out,ncols)`.
+2. Demonstrate the INT8-row load path and confirm row scale pointer/offset semantics.
+3. Verify actual pointers for weights, second paired weight and Q8_1 activations satisfy alignment.
+4. Make SM89 explicitly select Dense-SK when all predicates pass.
+5. Make a failed Dense-SK predicate select a separately proven Ada fallback or return a deterministic unsupported-shape error; never fall through to SM90-only Dense TC.
+6. Keep the existing Dense TC path unchanged on SM120/SM121.
+7. Retain pair-kernel optimization only when both matrices independently satisfy the supported type and alignment contracts.
+
+**Acceptance:**
+- Machine-generated or test-logged projection matrix covers QSA, GDN, shared-expert and all other A3B INT8 projections.
+- Every row reports the selected kernel and why.
+- Tests cover aligned/misaligned pointers, output rows just inside/outside the row multiple, single and paired projections, and column boundaries.
+- SM89 path parity is checked against a reference with max abs/rel and RMS errors.
+- No SM89 call reaches the unsupported Dense TC stub.
+
+### PH1-04 — HC FP8 Ada MMA
+
+**Priority:** P0 / mandatory for the standard A3B pack  
+**Primary files:**
+- `include/basalt/kernels/fp8_tma/common.cuh`
+- `include/basalt/kernels/fp8_tma/fp8_gemm.cuh`
+- `src/models/qwen4exp/kernels/hc_fp8_mix.cu`
+- `src/models/qwen4exp/kernels/gr.cu`
+- `src/models/qwen4exp/kernels/fused_gr.cu`
+- `src/models/qwen4exp/qwen4exp.cmake`
+- `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp`
+
+**Source facts:**
+- The standard A3B pack contains E4M3 HC down/up matrices and BF16 row scales in the separate `hc_fp8` section. Loader metadata and section offsets are parsed by `src/core/model_file.cpp`; the A3B loader calls `hc_fp8_place()`.
+- Normal `gr_read()` and A3B `fused_gr` call `hc_fp8_mix_read()` with `T=1`. This avoids the wider-window TMA route.
+- The current stream path nevertheless calls `mma_fp8_e4m3()`, whose inline PTX uses `kind::mxf8f6f4.block_scale`.
+- Ada supports FP8 per-tensor MMA but not FP8 block scaling/MXFP8. PTX has a standard `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32` operation for SM89. The existing code's unit scale `0x7f` is used to obtain the raw E4M3 dot before callers apply FP32 scales.
+
+**Implementation intent:**
+1. Keep the A3B `hc_fp8` pack format and loader unchanged.
+2. Keep the Blackwell block-scaled helper for Blackwell code generation. Introduce an Ada-safe helper/translation-unit implementation using the standard per-tensor E4M3 MMA.
+3. Do not include/assemble the block-scaled inline PTX in a code path compiled for SM89 unless it is guarded so the assembler cannot instantiate it for the Ada target.
+4. Preserve the current raw-dot contract: unit MMA scaling; activation segment scale and weight row scale are applied in the existing FP32 order after the dot.
+5. Preserve the down path's segment reduction and order, BF16 row scale, factor and SiLU; preserve the up path's activation and row scales and accumulation.
+6. For SM89, force `hc_fp8_mix_read` through a non-TMA Ada implementation for every supported A3B read shape. A3B's present `T=1` wrapper is the first target; do not assume future `T>2` use is safe.
+7. Keep HC fused/mid-chain fusion disabled on Ada until an independent, Ada-safe implementation is proven. The regular A3B HC FP8 path still must work.
+8. Keep HC8 cluster fallback inaccessible on SM89 unless a distinct block-local Ada kernel is supplied.
+
+**Test changes:**
+- Keep the current per-token/window bitwise-consistency test; it currently tests T=1..8 self-consistency, not accuracy against a separate reference.
+- Add an independent scalar/FP32 E4M3 decode reference for down, up, injection, row/segment scales and final HC outputs.
+- Compare the Ada kernel against the Blackwell path on the same input and against the independent reference. Report error metrics, not bitwise identity as the only criterion.
+- Include activation ranges near E4M3 saturation/underflow, zero-scale and non-unit scales, different segment scale ranges, injection/no-injection, all HC modes and window widths.
+- Test standard pack codes/scales loaded via actual `hc_fp8` metadata, not only synthetic direct registration.
+
+**Acceptance:**
+- SM89 disassembly/compiled-code inspection shows no `kind::mxf8f6f4.block_scale` instruction in the selected path.
+- E4M3 scale semantics and accumulation order are documented and tested.
+- A3B text prompt/decode performs HC read on SM89 without a TMA launch.
+- Numerical tolerances are chosen from measured baseline/reference, not guessed.
+- SM120/SM121 continues to use its existing optimized path.
+
+### PH1-05 — GDN split recurrence dispatch
+
+**Priority:** P0  
+**Primary files:**
+- `src/kernels/cuda/gdn_window.cu`
+- `include/basalt/kernels/gdn_window.hpp`
+- `src/models/qwen4exp/decode/verify/record_gdn.cpp`
+- `src/models/qwen4exp/decode/layer.cpp`
+- GDN decode/verify tests and state reference helpers
+
+**Source facts:**
+- Below SM90, `DM_REC_NO_CLUSTERS` excludes cluster-based `rec_kernel` and `rec_seg_kernel` device bodies; split recurrence kernels remain.
+- `dec_gdn_rec()` and `dec_gdn_rec_seg()` still instantiate/dispatch `RecK` and `SegK`.
+- `dec_gdn_rec_split()` and `dec_gdn_rec_seg_split()` exist, but `record_gdn.cpp` uses them only for certain fork or in-place branches.
+- Other paths, including the `gs_split` branch, normal recurrence lambda, `pk_z` and some fused-GDN branches still call the ordinary wrappers.
+
+**Implementation intent:**
+1. Add a clear architecture-aware recurrence selection contract at the GDN wrapper boundary.
+2. For SM89, all non-segmented recurrence work must select `SplitK`; all segmented/batch-verify recurrence must select `rec_split_seg_kernel` path.
+3. Trace every `record_gdn.cpp` branch individually: `gs_split`, `batch_rec_ && batch_gdn_in_place`, normal `rec` lambda, `pk_z`, `gdnf_fork`, and non-fork `gdnf`.
+4. Preserve the existing fork / side-stream event order. If split recurrence separates norm/output, ensure `ra.o`, gates and the follow-up `dec_gdn_rec_norm()` match the original dataflow.
+5. Preserve segmented state offsets, row descriptors, destination offsets and commit semantics.
+6. Do not remove the Blackwell clustered path; keep it selected for supported Blackwell devices.
+7. Verify the unfused GDN middle-chain path separately from recurrence. A safe recurrence kernel does not establish the entire GDN stage is safe.
+
+**Acceptance:**
+- Static dispatch tests cover all recurrence call branches for SM89 vs SM120/SM121.
+- No SM89 call attempts to use `RecK`/`SegK` cluster bodies.
+- Compare recurrent state after each layer/window, not only logits.
+- Test n_tok 1, small multi-token, segmented verify window boundaries, state fork, state commit, and reset/restore.
+- Run relevant race/synchronization sanitizer checks after implementation authorization.
+
+### PH1-06 — NVFP4 prefill dispatch
+
+**Priority:** P0  
+**Primary files:**
+- `src/models/qwen4exp/prefill/experts.hpp`
+- `src/models/qwen4exp/prefill/expert_mmq.cpp`
+- `include/basalt/prefill/moe_mmq.hpp`
+- `src/prefill/mmq/mmq.cuh`
+- `src/prefill/mmq/mmq_common.cuh`
+- `src/prefill/moe_fp4.cu`
+- MMQ format-instance CMake/source list
+
+**Implementation intent:**
+1. Keep expert pack bytes NVFP4, including per-expert FP32 scale tails.
+2. Add an architecture predicate to the `fp4_l` selection. On SM89, `fp4_l` must remain false for every prompt token count.
+3. Route native NVFP4 experts to existing MMQ, retaining Q8_1 activations and INT8 Tensor Core products.
+4. Verify the NVFP4 MMQ format instance is present in the SM89 build; do not infer it from a peer-only object.
+5. Keep the direct W4A4 / block-scaled FP4 path for its supported Blackwell architectures.
+6. Add an explicit trace/log/test showing model shape, layer format, token count, hardware capability and selected path.
+7. Verify MMQ expert gather keeps all three tail scales and SwiGLU applies each scale exactly once.
+
+**Acceptance:**
+- Token counts below, at and above `FP4_MIN_TOKENS` all select MMQ on SM89.
+- Blackwell keeps the direct path where currently supported.
+- NVFP4 scale-tail values and final expert outputs match the existing MMQ reference path.
+- The selected path never invokes `moe_fp4.cu` on SM89.
+
+### PH1-07 — NVFP4 decode and expert tiers
+
+**Priority:** P0  
+**Primary files:**
+- `src/models/qwen4exp/kernels/dec_moe.cuh`
+- `src/models/qwen4exp/kernels/dec_moe_host.cuh`
+- `src/kernels/cuda/iq_kernels.cu`
+- `src/models/qwen4exp/decode/verify/expert_resources.cpp`
+- `src/models/qwen4exp/decode/verify/record_moe.cpp`
+- `src/models/qwen4exp/decode/verify/expert_execution.cpp`
+- `src/models/qwen4exp/decode/expert_dispatch.cpp`
+- `src/kernels/cpu/native_expert.cpp`
+
+**Implementation intent:**
+1. Preserve `DecMoe::vram=-1` as the current A3B generic grouped route unless a measured reason changes that policy.
+2. Verify the `(NVFP4,NVFP4)` pair, type-40 Q8_1/DP4A kernel and the A3B 2048×512 specializations are compiled for SM89.
+3. Ensure A3B's 512-wide `n_ff` does not enter the 640-wide glue route.
+4. Audit every initializer and writer of `DecMoe::vram`; any non-negative alternate mode must have capability gating. The value `1` in the separate `dec_moe_vram` launcher is the TMA route.
+5. Keep `DecMoe::vram` distinct from `DmRing::kind` / `sink_.ext_kind`, which classify external expert tiers.
+6. Validate all tier transfers preserve native NVFP4 codes and FP32 scale tails. Keep pinned-host synchronization, copy completion and residency publication correct.
+7. Validate the AVX2/AVX-512 CPU path as a format fallback, and report when it is used. It must not mask failed GPU dispatch.
+8. Keep shared-expert dense projections outside the routed NVFP4 expert path.
+
+**Acceptance:**
+- SM89 compiles and runs the A3B 2048×512 grouped path.
+- Expert outputs match reference and preserve routing IDs/order.
+- No SM89-selected path enters the TMA mode.
+- GPU/CPU expert-row and latency accounting is visible and reproducible.
+- Tests cover local VRAM, pinned host/PCIe where applicable, CPU fallback, cache eviction and reload.
+
+### PH1-08 — QSA, KV and sequence lifecycle
+
+**Priority:** P0  
+**Primary files:**
+- `src/models/qwen4exp/decode/verify/record_qsa.cpp`
+- `src/models/qwen4exp/decode/layer.cpp`
+- `src/models/qwen4exp/prefill/qsa.cpp`
+- QSA selector, score, attention and KV kernel translation units enumerated in P0-03
+- `src/models/qwen4exp/kernels/qsa_mid.cu` (separate-shape review)
+
+**Implementation intent:**
+1. Keep A3B's QSA half-query path out of the first SM89 critical path: the current caller requires `N==2560`; A3B uses `N==2048` and the regular `dense_proj` route.
+2. Close Dense-SK support for all regular A3B QSA Q/K/V projections under PH1-03.
+3. Trace sparse block scoring/top-k, selected KV block resolution, gather and attention for prompt, decode and verify.
+4. Keep indexer state distinct from the value KV cache; validate indexer keys, block IDs, order and sparse metadata.
+5. Establish FP16 KV as correctness baseline, then INT8 KV as the first compressed target.
+6. Keep the experimental Q4/K8V5 branches out of mandatory acceptance unless the standard A3B path selects them.
+7. Stage long contexts only after memory and sparse-KV costs are measured.
+
+**Acceptance:**
+- A3B never selects the `N==2560` QSA half-query TMA route.
+- QSA selected block IDs, KV append/resolve/gather results and attention outputs pass parity.
+- Prompt→decode, chunked prompt→decode, verify→commit and session reset pass at conservative context.
+- FP16 and INT8 KV each have independent correctness and memory evidence.
+
+### PH1-09 — A3B loader, PLE, embedding and output head
+
+**Priority:** P0  
+**Primary files:**
+- `src/models/qwen4exp/load/model.cpp`
+- `src/models/qwen4exp/load/weights.cpp`
+- `src/models/qwen4exp/load/dense_i8.cpp`
+- `src/core/model_file.cpp`
+- `src/core/weights.cpp`
+- Qwen4Exp PLE, embedding, head and projection TUs in P0-03
+
+**Implementation intent:**
+1. Freeze the exact published A3B pack and record its hash.
+2. Validate all section metadata/offsets and tensor geometry. The standard pack includes NVFP4 experts, dense INT8, HC FP8, IQ4_NL PLE, INT8 output head, Q8_0 token embedding and BF16 control tensors.
+3. Keep NVFP4 expert bytes unchanged; do not invent a Q6_K/Q8_0 expert conversion fallback not documented by the converter.
+4. Keep the HC FP8 section as-is; PH1-04 changes its compute schedule, not its storage format.
+5. Trace PLE IQ4_NL loader, device/host residency, random reads and `direct` vs `ram` policy.
+6. Validate INT8 head and Q8_0 embedding with the exact A3B shapes, and ensure all required non-TMA operations are selected.
+7. MTP/DFlash2 and vision tensors may be loaded but are not runtime acceptance prerequisites for the first plain text pass.
+
+**Acceptance:**
+- Exact pack metadata and section/tensor counts agree with the source pack.
+- No format mismatch, missing tensor or invalid section offset.
+- Expert blobs and FP32 tails are unchanged across host/VRAM/CPU.
+- PLE direct and RAM modes both load the same IQ4_NL values and produce consistent PLE outputs.
+- Text-only generation reaches the first token with MTP/DFlash2/vision disabled.
+
+### PH1-10 — One-GPU text serving integration
+
+**Priority:** P0  
+**Primary files:**
+- Qwen4Exp startup/serve path: `src/models/qwen4exp/load/qfn_run.cpp`, `load/resident_plan.cpp`, `decode/expert_dispatch.cpp`
+- CLI/GPU selection paths from PH1-01/02
+- Existing server and Qwen4Exp test fixtures
+
+**Configuration:**
+- One visible RTX 4090 as primary device 0.
+- One serving slot.
+- Standard Qwen4-35B-A3B NVFP4 pack.
+- Text only; MTP/DFlash2 disabled; no peer GPU.
+- FP16 KV correctness baseline, then INT8.
+- Bounded VRAM expert cache; CPU fallback measured, not hidden.
+- Conservative context initially; extend only after memory measurements.
+
+**Acceptance:**
+- Startup identifies the actual SM89 primary card and selected capability profile.
+- Prompt load, prefill, first token, ordinary decode, multi-token verify, commit, continuation and reset succeed.
+- No unsupported TMA/cluster/block-scaled FP8/FP4 instruction is selected.
+- GPU/CPU expert tier behavior is visible in logs/telemetry.
+
+### PH1-11 — Correctness, sanitizer, quality and performance gate
+
+**Priority:** P0  
+**Primary evidence:** [P0-10 validation baseline](phase0/P0-10_VALIDATION_BASELINE.md).
+
+**Required test groups:**
+1. Build/architecture manifest and compiled-code audit.
+2. CPU unit tests for loaders, format metadata, dispatch policy and residency planner.
+3. Kernel parity for dense-SK, HC FP8, GDN split, NVFP4 MMQ, NVFP4 grouped decode, QSA and KV.
+4. Compute Sanitizer memcheck/racecheck/synccheck/initcheck for changed mandatory kernels, where applicable.
+5. Full A3B text quality tests: fixed prompt tokens, tokenizer/chat template, greedy output, logits/KLD and PPL/top-1 where current harness supports it.
+6. One-slot serving lifecycle and memory pressure tests.
+7. Existing SM120 and SM121 build/test/regression gates.
+
+**Report at minimum:** exact commit, GPU, compute capability, driver, CUDA toolkit/compiler, build command, test target and counts, pack hash, prompt fixture hash, numeric errors, output quality, prefill throughput, first-token latency, steady decode throughput, p50/p95, VRAM/RAM, expert residency, CPU-served rows and transfer volume.
+
+Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Correctness and no unsupported instruction are pass/fail; performance is reported first, then optimization gates can be set.
+
+### PH1-12 — Secondary model and optional features
+
+**Priority:** P1 / after A3B first acceptance
+
+1. Validate Qwen3.8-Flash-Next independently as `qwen4exp/kFlash`, including its different geometry, HC/QSA behavior and pack. A3B success does not close Flash-Next.
+2. Add MTP and DFlash2 speculative execution only after plain decode is correct.
+3. Add vision/video support as a separate modality track.
+4. Extend context to 262K and then 1M only after measured KV, PLE, memory and latency budgets.
+5. Reconsider a dedicated Ada NVFP4 or FP8 optimization only when the established MMQ/DP4A/per-tensor FP8 baseline identifies a measured bottleneck.
+
+---
+
+## 4. A3B source-to-task implementation map
+
+| Source symbol / behavior | Owning task | Required SM89 disposition |
+|---|---|---|
+| `target_arch.cmake` primary allowlist / `BASALT_CUDA_ARCH_A` | PH1-01 | Add primary SM89 without turning 89 into an A-variant |
+| `gpu_main_supported` / `gpu_peer_supported` | PH1-02 | Primary Ada check independent of peer support |
+| `dense_i8.cpp::DenseI8::place` | PH1-03/09 | Retain kNativeI8Row and row-scale semantics |
+| `dense_tc()` / `dense_tc_pair()` → `dense_sk()` | PH1-03 | Use Dense-SK only when exact A3B predicates pass; no SM90 fallback |
+| `mma_fp8_e4m3()` | PH1-04 | Add standard per-tensor E4M3 MMA for SM89 |
+| `hc_fp8_mix_read(T=1)` | PH1-04 | Run non-TMA Ada implementation, preserve scale order |
+| `dec_gdn_rec()` / `dec_gdn_rec_seg()` | PH1-05 | Dispatch to split kernels on SM89 |
+| `dec_gdn_rec_split()` / `dec_gdn_rec_seg_split()` | PH1-05 | Preserve state/norm/event flow across every caller branch |
+| `experts.hpp::fp4_l` | PH1-06 | Force false on SM89; use NVFP4 MMQ |
+| `mmq::Context::run` NVFP4 | PH1-06 | Confirm SM89 object and path selection |
+| `DecMoe::vram=-1` / `native_expert_grouped` | PH1-07 | Keep A3B 2048×512 generic route; inspect alternate writers |
+| `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
+| `qsa_qproj_half` with `N==2560` | PH1-08/12 | Not selected by A3B (N=2048); separate kFlash gate |
+| `hc_fp8_read/place` / `DenseI8::place` | PH1-09 | Retain standard pack sections |
+| expert dispatch / residency plan | PH1-07/10 | Correct tier movement and explicit accounting |
+| hosted CI / release CMake matrix | PH1-01/11 | Add build lane and separate physical SM89 device gate |
+
+---
+
+## 5. Implementation gate ordering
+
+A task can be marked complete only if both its code review and its acceptance evidence pass. The implementation sequence is:
+
+1. PH1-01: build-target topology.
+2. PH1-02: capability contract and dispatch tests.
+3. PH1-03/04/05: dense, HC FP8 and GDN Ada kernel paths.
+4. PH1-06/07: NVFP4 prefill/decode.
+5. PH1-08/09: QSA/KV, loader/PLE/head.
+6. PH1-10: end-to-end A3B text serving.
+7. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
+8. PH1-12: Flash-Next and optional capabilities.
+
+If a mandatory subsystem cannot be completed, stop model-level claims at that boundary and document the explicit limitation. Do not compensate by silently routing all work to CPU or weakening model format requirements.
+
+## 6. Evidence references
+
+### Repository evidence at the pinned source baseline
+
+- Build and architecture policy: `CMakeLists.txt`, `cmake/target_arch.cmake`, `src/models/qwen4exp/qwen4exp.cmake`, P0-02 reports.
+- Model call graph: P0-03 Qwen4Exp call graph and source inventory.
+- NVFP4 format/dispatch: `src/models/qwen4exp/prefill/experts.hpp`, `expert_mmq.cpp`, `src/prefill/mmq/mmq.cuh`, `src/prefill/moe_fp4.cu`, `src/models/qwen4exp/kernels/dec_moe.cuh`, `src/kernels/cuda/iq_kernels.cu`.
+- Dense rows: `src/models/qwen4exp/load/dense_i8.cpp`, `dense_tc.cu`, `dense_sk.cu`.
+- HC FP8: `src/core/model_file.cpp`, `src/models/qwen4exp/load/weights.cpp`, `include/basalt/kernels/fp8_tma/common.cuh`, `src/models/qwen4exp/kernels/hc_fp8_mix.cu`, `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp`.
+- GDN: `src/kernels/cuda/gdn_window.cu`, `src/models/qwen4exp/decode/verify/record_gdn.cpp`.
+- QSA/KV: `src/models/qwen4exp/decode/verify/record_qsa.cpp`, QSA/KV kernel inventory in P0-03.
+
+### NVIDIA architecture / instruction references
+
+- [NVIDIA Transformer Engine datatype and hardware support matrix](https://docs.nvidia.com/deeplearning/transformer-engine/support_matrix.html): compute capability 8.9 supports FP8 per-tensor but not FP8 block scaling, MXFP8 or NVFP4 native recipe.
+- [NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/): ordinary E4M3/E5M2 `mma.sync` alternate input types require SM89; block-scale qualifiers require the Blackwell architecture-specific path.
+- [NVIDIA CUDA compute capability guide](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html): SM89 has 99 KiB maximum opt-in shared memory per block and does not provide TMA/cluster/DSM capability.
+
+These NVIDIA library support matrices describe native acceleration formats, not the only way to execute a quantized file format. Basalt's NVFP4-on-SM89 design deliberately uses software dequantization/integer dot paths rather than assuming Ada has native NVFP4 Tensor Core support.
+
+---
+
+## 7. Change-control boundary
+
+This is a planning document only. No source code, CMake, build workflow, converter, model, runtime option or CI file was changed by writing it. No configure, build, test, benchmark, sanitizer or inference command was run. Phase 1 begins only after Phase 0 exit review and the repository owner's explicit authorization.
