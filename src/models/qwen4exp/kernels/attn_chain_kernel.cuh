@@ -83,7 +83,11 @@ __device__ __forceinline__ void barn(int id, int n) { asm volatile("bar.sync %0,
 #define mwait(b, p) mkb_mwait(smem_u32(b), p, __LINE__)
 // thread / block index read opaquely: values derived from them are recomputed per phase instead of being hoisted
 // out of the layer loop (and spilled: a local-memory reload after an acquire is an L2 round trip)
-__device__ __forceinline__ void pfence() { asm volatile("fence.proxy.async.shared::cta;" ::: "memory"); }
+__device__ __forceinline__ void pfence() {
+#if __CUDA_ARCH__ >= 900
+    asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+#endif
+}
 __device__ __forceinline__ void spin_ge(const unsigned* c, unsigned target) {
     if (ldacq(c) < target) {
         const unsigned long long t0_ = mkb_now();
@@ -93,18 +97,24 @@ __device__ __forceinline__ void spin_ge(const unsigned* c, unsigned target) {
 }
 __device__ __forceinline__ void hop_copy(const unsigned* ctr, unsigned target, void* dst, const void* src, unsigned bytes, uint64_t* bar) {
     spin_ge(ctr, target);
+#if __CUDA_ARCH__ >= 900
     asm volatile("fence.proxy.async.global;" ::: "memory");
     pfence();
+#endif
     mbar_expect_tx(bar, bytes);
     bulk_g2s(dst, src, bytes, bar);
 }
 __device__ __forceinline__ void pf_l2(const void* p, size_t n) {   // n multiple of 16
+#if __CUDA_ARCH__ >= 900
     const char* c = (const char*) p;
 #pragma unroll 1
     for (size_t o = 0; o < n; o += 32768) {
         const unsigned sz = (unsigned) (n - o < 32768 ? n - o : 32768);
         asm volatile("cp.async.bulk.prefetch.L2.global [%0], %1;" ::"l"(c + o), "r"(sz) : "memory");
     }
+#else
+    (void) p; (void) n;   // a hint only
+#endif
 }
 
 enum { PB_WD = 0, PB_WU = 1, PB_A = 2, PB_SLOT = 3, PB_REC = 7, PB_OX = 8, PB_OW = 9 };   // bits of the parity register
@@ -130,7 +140,9 @@ constexpr bool I8ROW_FITS = OFF_REC >= 16 * one_row_stride((O_NIN / 256) * 256) 
 extern __shared__ __align__(128) char sm_dyn[];
 // weight copies: L2 evict-first policy (read once per layer; keeps the kernel's code and the activations in L2)
 __device__ __forceinline__ void bulk_w2s(void* dst, const void* src, unsigned bytes, uint64_t* bar) {
-#ifdef MK_NOEF
+#if __CUDA_ARCH__ < 900
+    bulk_g2s(dst, src, bytes, bar);   // Ada: the cp.async staging path
+#elif defined(MK_NOEF)
     bulk_g2s(dst, src, bytes, bar);
 #else
     uint64_t pol;

@@ -286,7 +286,24 @@ __global__ void __launch_bounds__(CT, 1) k_mid(const __grid_constant__ MP p) {
             zz[t] = 0.0f;
         }
         // the state tile: after the hop and the qkv loads (an in-flight 64 KB copy delays this SM's loads and polls)
+#if __CUDA_ARCH__ >= 900
         if (tid == 0) { pfence(); mbar_expect_tx(&P.rbar, S * S * 4); tma_2d(sm, reinterpret_cast<const CUtensorMap*>(&p.stm), head * S, 0, &P.rbar); }
+#else
+        {   // Ada has no tensor copy: the block stages the head's S x S state tile (S floats per row, row stride
+            // R_HV * S floats) with cp.async, and thread 0's arrival stands in for the tx count.
+            if (tid == 0) mbar_expect_tx(&P.rbar, S * S * 4);
+            const float* st = p.rec.state + (size_t) head * S;
+            for (int idx = tid; idx < S * (S / 4); idx += CT) {
+                const int row = idx / (S / 4), c = idx % (S / 4);
+                asm volatile("cp.async.cg.shared.global [%0], [%1], 16;"
+                             ::"r"(smem_u32(sm + (size_t) idx * 16)), "l"(st + (size_t) row * R_HV * S + c * 4) : "memory");
+            }
+            asm volatile("cp.async.commit_group;" ::: "memory");
+            asm volatile("cp.async.wait_group 0;" ::: "memory");
+            __syncthreads();
+            if (tid == 0) mbar_arrive(&P.rbar);
+        }
+#endif
         float yq[TM], yk[TM], yv[TM];   // yv: rank's value columns (rg 1), held for the second half's staging
 #pragma unroll
         for (int t = 0; t < TM; ++t) {
