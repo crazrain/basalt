@@ -72,12 +72,18 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - **Observed:** `gather_native` copies the optional per-expert FP32 scale tail; MMQ's NVFP4 SwiGLU path applies `s_gate`, `s_up`, and `s_down` with expert-specific row bounds.
 - **Implication:** an SM89 fallback must preserve the exact tail values and placement. A conversion to an intermediate format is not required for the existing prefill MMQ contract.
 
-### F05-05 — Decode has a separate NVFP4 expert implementation family
+### F05-05 — Qwen4-A3B decode has a generic grouped NVFP4 GPU route
 
-- **Status:** CONFIRMED format registration; SM89 runtime selection remains UNRESOLVED.
-- **Sources:** `src/models/qwen4exp/kernels/dec_moe.cuh:502-507,1048-1056`; `src/models/qwen4exp/kernels/dec_moe_host.cuh:242-282,370-430`; `src/models/qwen4exp/kernels/dec_moe_vram.cu:27-62`.
-- **Observed:** decode format tables include NVFP4 gate/up and down support and an NVFP4/NVFP4 pair. `dec_moe_formats_ok` checks the format pair, shape and grouped-kernel support. The VRAM path distinguishes `kind >= 2`, `kind == 1` (TMA), and the ordinary non-TMA pair launcher. The current host format predicate has no visible standalone compute-capability check.
-- **Implication:** decode is not the prefill MMQ function. Trace the producer of `kind`, verify the selected A3B launch variant for SM89, and ensure `kind == 1` cannot be selected on Ada. Validate both the normal VRAM and non-resident CPU paths.
+- **Status:** CONFIRMED source-level dispatch and format coverage; SM89 compilation/runtime validation remains pending.
+- **Sources:** `src/models/qwen4exp/kernels/dec_moe.cuh:1048-1056`; `src/models/qwen4exp/kernels/dec_moe_host.cuh:18-40,242-282,370-430`; `src/models/qwen4exp/decode/verify/expert_resources.cpp:33-39,68-80,111`; `src/models/qwen4exp/decode/verify/record_layer.cpp:296-307`; `src/models/qwen4exp/decode/verify/record_moe.cpp:47-55,112-132`; `src/models/qwen4exp/decode/verify/expert_plan.hpp:14-26`; `src/kernels/cuda/iq_kernels.cu:623-647,742-760,773-775,1442-1457,1730-1750,3297-3311,3342-3380,3610-3645,3750-3868`.
+- **Observed format gate:** `DM_GU_FMTS`, `DM_D_FMTS` and `DM_PAIRS` register NVFP4 type 40, including pair `(40,40)`. `dec_moe_layer_ok` calls `dec_moe_formats_ok`; the local-device width condition is `native_expert_supported`.
+- **Observed geometry gate:** `Fmt<40>` has 64-value blocks. `native_expert_supported` checks the format traits, `is_iq`, block divisibility and 256-value alignment. NVFP4 is explicitly included by `is_iq`; A3B dimensions `n_embd=2048`, `n_ff=512` satisfy those divisibility checks.
+- **Observed default dispatch:** `DecMoe::vram` is initialized to `-1` in `dm_init`. `record_moe.cpp` calls `dec_moe_vram` only when that field is non-negative. For the `-1` route, the generic `native_expert_grouped` path is used when the fused glue path is not eligible.
+- **Why glue is not the A3B default:** `dec_moe_glue_ok` requires `L.n_ff == 640`. A3B uses `n_ff=512`, so the Qwen4-A3B shape does not enter that glue branch.
+- **Observed generic GPU arithmetic:** `Fmt<40>` maps to `vec_dot_nvfp4_q8_1`; that routine uses integer code unpacking and `ggml_cuda_dp4a`, then applies the per-block UE4M3 scale. The grouped expert kernels apply the expert FP32 scale tail to gate/up/down outputs. For `n_embd=2048`, the gate/up launcher has an explicit NVFP4 `native_gu_multi_kernel<40, false, 128>` specialization. The down path includes the generic NVFP4 512-wide case.
+- **Implication:** the current source describes an A3B decode candidate that keeps NVFP4 weights, uses Q8_1 activations and integer DP4A dot products in the ordinary grouped CUDA kernels, and does not require the direct Blackwell block-scaled FP4 instruction or the `dec_moe_vram` TMA path.
+- **Boundary:** this is source-level route confirmation, not proof that the translation unit compiles for SM89 or that RTX 4090 output is correct/performs acceptably. The same TU includes a separate specialized NVFP4 grouped path; verify its compile-time guards and make sure A3B's 2048×512 dispatch does not instantiate or select Blackwell-only bodies.
+
 
 ### F05-06 — CPU native expert execution has NVFP4 kernels
 
