@@ -138,11 +138,12 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 
 - **Status:** CONFIRMED mandatory short-window arithmetic candidate and build/dispatch gap; wide-window SM89 path remains open.
 - **Sources:** `src/models/qwen4exp/decode/native_head.cpp` (`NativeHead::load_i8/run`); `src/models/qwen4exp/kernels/dense_w8a8.cu`; `src/prefill/i8_gemm.cu`; `CMakeLists.txt:2519-2523`; `src/models/qwen4exp/qwen4exp.cmake:4-69`; `tests/kernels/i8_gemm_epilogue_test.cpp`.
-- `head_i8` is part of the standard A3B pack and remains mandatory. The native head quantizes one-token activations to Q8_1 and calls W8A8.
+- `head_i8` is part of the standard A3B pack and remains mandatory. The `NativeHead::run()` wrapper passes fixed `T=1` to W8A8 (`native_head.cpp:187-195`), establishing a single-token arithmetic candidate.
+- The verifier does not inherit that fixed token count: `Verifier::WindowRecorder::head()` passes the actual window `T` (`record_head.cpp:89-92`), while `Verifier::run_begin` accepts windows up to `solo_max_t()` (`execution.cpp`). Multi-token verification is therefore a separate callsite and may cross the T=8 boundary.
 - `gemm_segmented()` selects `gemv_segmented()` for `T <= 8`; the GEMV path uses `dp4a`. For `T > 8` the current implementation enters the TMA GEMM kernel.
 - The current `prefill_i8` library is explicitly built for `${BASALT_CUDA_ARCH_A}` and linked into Qwen4Exp. Its translation unit also contains `mbarrier`, `fence.mbarrier_init.release.cluster` and TMA operations. Therefore the short-window GEMV source cannot be treated as Ada-ready until it is separated into an SM89-compilable object or the TMA portion is guarded from SM89 code generation.
-- The first one-slot, no-drafter acceptance uses ordinary `T=1` decode. A verifier window above eight tokens still takes the TMA path; it must be explicitly deferred or receive an Ada chunked-DP4A/non-TMA GEMM fallback before wider-window support is claimed.
-- **Required proof:** build and link an Ada-only DP4A head object; verify T=1,2,5,8 dispatch and parity; assert no SM89 caller can enter the TMA GEMM; add a T>8 negative/deferred test or validate the chosen chunked fallback. Keep the 120a/121a TMA path unchanged.
+- The first one-slot, no-MTP/DFlash2 text-serving acceptance covers ordinary single-token output using the fixed-T=1 head wrapper. This does not close multi-token verification. Verifier windows `T<=8` are DP4A candidates; `T>8` must be rejected/deferred or receive a chunked-DP4A/non-TMA GEMM fallback before that verifier mode is enabled on SM89.
+- **Required proof:** build and link an Ada-only DP4A head object; verify `NativeHead::run()` fixed `T=1` and verifier `T=1,2,5,8` dispatch/parity; assert verifier `T=9` is rejected or chunked and no SM89 caller can enter the TMA GEMM. Keep the 120a/121a TMA path unchanged.
 
 ## 4. Initial format compatibility matrix
 
