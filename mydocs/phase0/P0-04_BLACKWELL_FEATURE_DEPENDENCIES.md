@@ -302,11 +302,12 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 
 ### F04-A3B-01 — Dense INT8 row projections have an existing Ada candidate
 
-- **Status:** LIKELY fallback for the A3B pack; every individual projection still needs geometry closure.
-- **Sources:** `include/basalt/kernels/native_mmvq.hpp:74-78`; `src/models/qwen4exp/kernels/dense_tc.cu:1538-1548,1600-1615,1685-1710`; `src/models/qwen4exp/kernels/dense_sk.cu:1-4,31-38,403-408`.
-- **Observed:** the A3B pack's dense INT8 row representation maps to `kNativeI8Row`. `dense_tc()` chooses `dense_sk()` before its Dense TC launcher when `dense_sk_supported()` passes. The pair API does the same when both matrices use `kNativeI8Row`.
-- **Eligibility:** `dense_sk_supported` requires `n_in` 2048 or 4096, `n_out` divisible by eight, 16-byte weight alignment, 4-byte activation alignment, and supported column count. Its A3B 2048-wide kernel performs Q8_1 × INT8 using `dp4a`, not SM90 TMA/cluster operations.
-- **Implication:** do not implement a new dense algorithm before exercising this existing fallback. For each A3B projection, record actual input/output width, pointer alignment, format, and dispatch result. If any mandatory projection misses the predicate, its current `dense_tc` fallback may reach an SM90-only body / lower-architecture trap. The generic support predicate is not a hardware capability check.
+- **Status:** CONFIRMED source-level Ada fallback for the standard A3B `dense_i8` section; physical SM89 execution/parity pending.
+- **Sources:** `src/models/qwen4exp/load/dense_i8.hpp:24-37,108-121`; `src/models/qwen4exp/load/dense_i8.cpp:10-54`; `src/models/qwen4exp/load/weights.cpp:149-166`; `src/models/qwen4exp/kernels/dense_tc.cu:1600-1615,1644-1660`; `src/models/qwen4exp/kernels/dense_sk.cu:24-35,403-420`.
+- **Observed storage guarantee:** `DenseI8::kAlign=256`; `codes_bytes()` and `scales_bytes()` round to 256-byte boundaries; `place_plan()` packs tensors at those aligned offsets. `DenseI8::place()` rejects `in` or `out` dimensions not divisible by 128, then binds INT8 codes as `kNativeI8Row`. The A3B loader allocates the block and Q8_1 scratch with `cudaMalloc`.
+- **Observed dispatch guarantee:** Dense-SK requires input 2048/4096, output rows divisible by 8, 16-byte weight alignment, 4-byte activation alignment and `1 <= ncols <= 8*65535`. The loader's 128-wide shape rule implies the 8-row requirement; 256-byte block offsets and CUDA allocations provide weight/scratch alignment. `dense_tc()` and `dense_tc_pair()` call `dense_sk()` and return before the Dense-TC launcher when these conditions pass.
+- **Arithmetic:** A3B 2048-wide Dense-SK uses Q8_1 × INT8 DP4A and applies the existing per-row FP32 scale.
+- **Implication:** no new dense kernel is indicated for standard A3B `dense_i8` projections. Confirm all mandatory projection tensors are included in this section and exercise the branch on SM89. This is source-proven, not yet physically validated.
 
 ### F04-A3B-02 — The QSA half-query TMA projection is not selected for A3B
 
