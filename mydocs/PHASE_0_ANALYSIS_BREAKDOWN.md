@@ -14,26 +14,29 @@
 - Execute tasks in order, one bounded task at a time.
 - Do not start Phase 1 until P0-11 is reviewed and the user explicitly authorizes implementation.
 
-## 1.1 Confirmed first-port model scope
+## 1.1 Confirmed first-port model scope: two independent acceptance tracks
 
-The first SM89 support target is **Qwen3.8-Flash-Next using the current Basalt `qwen4exp` architecture path**. Treat the checkpoint as the first acceptance target for that architecture path, not as a separate architecture alongside Qwen4Exp.
+The first SM89 target is the shared Basalt `qwen4exp` execution family, but **Qwen3.8-Flash-Next and Qwen4-35B-A3B are distinct supported-model tracks**. The internal architecture ID does not collapse their model identity, shape, tokenizer, quantization or feature contracts.
 
-- GLM-5.3-Flash and DeepSeek-V4.1 are **confirmed excluded** from the first-port target.
+- **Track A — Qwen3.8-Flash-Next:** earlier Qwen4-Exp architecture preview (official release 2026-08-26); Basalt shape `kFlash`; required baseline track.
+- **Track B — Qwen4-35B-A3B:** newest Qwen4 model integration (official release 2026-12-04; Basalt 0.7.0 model addition dated 2026-12-05); Basalt shape `kA3b`; required newest-model track. Its Qwen4 tokenizer/chat encoder, model-specific A3B kernels and multimodal paths require separate inspection.
+- Current Basalt also compiles a `kMoe` geometry. Do not infer a named Qwen4-MoE checkpoint is included until the exact model and pack mapping is established.
+- Use Flash-Next as the earlier shared-engine baseline, but do not transfer its SM89 compatibility result to Qwen4-35B-A3B. Each track must pass its own shape-specific acceptance.
+- GLM-5.3-Flash and DeepSeek-V4.1 are **confirmed excluded** from first-port implementation.
 - ERNIE-5.5, Hy4-flash and Gemma 4 are deferred, not rejected.
 - Inkling 2 remains undecided; its Cluster attention finding is not an exclusion decision.
-- Qwen3.8-27B and other Qwen architectures are not implicitly included.
-- Initial acceptance is language/text inference. Vision and multimodal input are separate scope decisions.
-- MTP/speculative draft execution may be deferred only if the selected checkpoint and ordinary decode contract permit it. PLE must remain in scope wherever required by the checkpoint.
-- Existing findings for excluded/deferred models remain in the evidence archive; they must not expand the first-port implementation critical path.
+- Qwen3.8-27B and other Qwen architectures/checkpoints are not implicitly included.
+- Initial execution acceptance is language/text inference. Vision and video paths are separate capability gates. MTP/DFlash2 drafting is an optional acceleration gate only where ordinary decoding remains valid; PLE remains mandatory wherever the checkpoint uses it.
+- Existing findings for excluded/deferred models remain archived evidence and must not expand the first-port critical path.
 
-The scope decision narrows implementation priority, not the evidence obligations for shared runtime components or preservation of SM120/SM121 behavior.
+The source evidence for this separation includes:
+- [Basalt supported-model matrix](https://github.com/jesdga95/basalt/blob/main/docs/models/index.md): lists Qwen3.8-Flash-Next and Qwen4-35B-A3B in separate columns while assigning both internal architecture ID `qwen4exp`.
+- [Basalt Qwen4-35B-A3B model page](https://github.com/jesdga95/basalt/blob/main/docs/models/qwen4-35b-a3b.md): names it the first Qwen4 release and says it uses the same architecture family at its own widths.
+- [Basalt Qwen4Exp shape definitions](https://github.com/jesdga95/basalt/blob/main/include/basalt/models/qwen4exp/shape.hpp): defines separate `kFlash`, `kMoe` and `kA3b` geometries.
+- [Basalt changelog](https://github.com/jesdga95/basalt/blob/main/docs/changelog/index.md): records Qwen4-35B-A3B joining in 0.7.0 on 2026-12-05 and 0.7.1 fixes on 2026-12-06.
+- [Official Qwen4 release](https://huggingface.co/blog/qwen4) and [Qwen3.8-Flash-Next announcement](https://www.alibabacloud.com/blog/qwen3-8-flash-next-a-new-architecture-towardsultimate-cost-efficiency_603501).
 
-Architecture identity and modality references:
-- Qwen3.8-Flash-Next model metadata: [published config.json](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/main/config.json) declares `qwen4_exp` / `Qwen4ExpForConditionalGeneration`.
-- Text-only versus multimodal model classes: [Transformers Qwen4-Exp documentation](https://huggingface.co/docs/transformers/main/en/model_doc/qwen4_exp).
-- Model-family context: [Qwen official repository](https://github.com/QwenLM/Qwen4).
-
-These external references identify the checkpoint contract; they do not prove that current Basalt implements all required operations. Repository call graphs and exact loader/kernel contracts remain the compatibility evidence.
+The public HF configuration IDs also differ: Qwen3.8-Flash-Next declares `qwen4_exp` / `Qwen4ExpForConditionalGeneration`, while Qwen4-35B-A3B declares `qwen4_moe` / `Qwen4MoeForConditionalGeneration`. Basalt's converter and pack use its own internal `qwen4exp` adapter path. Do not confuse the upstream checkpoint architecture metadata with Basalt's internal architecture ID. These references establish identity and current source scope, not SM89 compatibility.
 
 ## 2. Task status
 
