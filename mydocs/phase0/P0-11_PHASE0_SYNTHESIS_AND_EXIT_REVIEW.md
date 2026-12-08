@@ -142,7 +142,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | QSA/GDN/KV prefill/decode state lifecycle, including the BF16 GDN CTA barrier and QSA union/split-D branches | OPEN — P0-06 IN_PROGRESS |
 | A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
 | A3B PLE/embedding/head loader and W8A8 Ada target split | OPEN — P0-05/P0-09 IN_PROGRESS; PH1-13 defined |
-| Memory ownership, copy completion and capacity model, including QSA KV floors and pinned streaming | OPEN — P0-08 IN_PROGRESS |
+| Memory ownership, copy completion and capacity model, including QSA KV floors, expert cache auto-reserve, container-aware RAM headroom, PLE row cache and profile/package dependency | OPEN — P0-08 IN_PROGRESS; PH1-17 defined |
 | Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
 | Reproducible CPU/SM89/SM120/SM121 validation plan | OPEN — P0-10 IN_PROGRESS |
 | Final blockers, implementation dependencies and exit recommendation | OPEN — P0-11 IN_PROGRESS |
@@ -162,3 +162,12 @@ Phase 0 is **not complete** until every remaining mandatory item is either evide
 No C/C++/CUDA source, CMake, CI workflow, packaging, model artifact or runtime setting was changed. No configure, build, test, benchmark, sanitizer or inference command was run during this investigation.
 
 Phase 1 implementation remains **NOT AUTHORIZED** until this document is closed with an explicit Phase 0 recommendation and the repository owner authorizes the next phase.
+
+
+### Additional A3B service-readiness facts
+
+- The first A3B serve profile is present in the repository as data/profiles/qwen4exp-40x256.prof. profile_key() builds the name from GGUF architecture/block/expert metadata; tools/package_release.py packages all of data/profiles. Keep a release-archive presence test because server startup refuses a missing profile.
+- Default PLE row cache is 1,048,576 rows and max I/O inflight is 256. The generic 90-byte row comment is not A3B; standard A3B IQ4_NL rows are 72 bytes. The nominal row-cache payload is 72 MiB, not the whole PLE table.
+- Automatic GPU expert-cache capacity is computed from measured free VRAM less prompt, window, graph, draft and lazy-kernel reserve; automatic RAM capacity uses container-aware available/pinnable memory after resident headroom and pin-tracking reserve. There is no evidence that the full physical 96 GB is available to the expert tier.
+- These facts are included in P0-08 and PH1-17; they improve first-run reproducibility but do not make the runtime capacity claim without an actual RTX 4090 serving run.
+
