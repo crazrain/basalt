@@ -137,11 +137,11 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | Exact source baseline and build/test topology | COMPLETE |
 | Primary vs peer architecture distinction | COMPLETE |
 | CUDA translation-unit and device-header inventory | COMPLETE |
-| All mandatory A3B Blackwell-only dependency/caller chains, including prompt/decode GDN, HC FP8 and NVFP4 dispatch | OPEN — P0-04 PARTIAL |
+| All mandatory A3B Blackwell-only dependency/caller chains, including prompt/decode GDN, HC FP8, NVFP4 and head TMA/cluster code | OPEN — P0-04 PARTIAL; PH1-16 compile isolation defined |
 | A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
-| QSA/GDN/KV prefill/decode state lifecycle, including the BF16 GDN CTA barrier and QSA union/split-D branches | OPEN — P0-06 IN_PROGRESS |
+| QSA/GDN/KV prefill/decode state lifecycle, including BF16 GDN prompt barriers, split decode recurrence and QSA union/split-D branches | OPEN — P0-06 IN_PROGRESS; PH1-05, PH1-14, PH1-15 defined |
 | A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
-| A3B PLE/embedding/head loader and W8A8 Ada target split | OPEN — P0-05/P0-09 IN_PROGRESS; PH1-13 defined |
+| A3B PLE/embedding/head loader and W8A8 Ada target split | OPEN — P0-05/P0-09 IN_PROGRESS; PH1-09, PH1-13 defined |
 | Memory ownership, copy completion and capacity model, including QSA KV floors, expert cache auto-reserve, container-aware RAM headroom, PLE row cache and profile/package dependency | OPEN — P0-08 IN_PROGRESS; PH1-17 defined |
 | Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
 | Reproducible CPU/SM89/SM120/SM121 validation plan | OPEN — P0-10 IN_PROGRESS |
