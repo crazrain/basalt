@@ -167,6 +167,19 @@ Primary source map:
 - Layout contract: include/basalt/models/qwen4exp/kernels/qsa.hpp:65-85,137-180,336-355; include/basalt/models/qwen4exp/decode/kv_arena.hpp.
 
 
+### A3B prompt GDN path
+
+The prompt GDN path is separate from decode's recurrence wrappers:
+
+- \`src/models/qwen4exp/prefill/gdn.cpp:35-52\` executes \`gdn_gates\` and then \`gdn_recurrence_bf16\`.
+- \`gdn_recurrence_bf16\` is implemented by \`src/kernels/cuda/gdn_prompt.cu:752-764\`; it dispatches a prepare kernel, a 16-token chunk recurrence kernel, a convolution-history update and an output normalization kernel.
+- The chunk kernel uses CTA-local shared-memory mbarriers and \`cp.async\`, but its initialization sequence contains \`fence.mbarrier_init.release.cluster\` (\`gdn_prompt.cu:491\`). PTX ISA 9.5 gates both \`.op_restrict\` and \`.cluster\` scope to SM90+, so the mandatory A3B prompt path has an independent Ada compatibility issue.
+- The mbarrier objects are \`.shared::cta\`; an Ada alternative may use an appropriate CTA-local initialization/order sequence, but the exact replacement must preserve producer/consumer correctness. See P0-04 §3.19.
+
+This prompt kernel is not replaced by the decode split path described below. Keep separate tests for prompt chunk progression and decode/verify state transitions.
+
+
+
 ## 5. Initial test and failure requirements
 
 1. **State identity:** with fixed inputs, compare GDN recurrent state and QSA selected block IDs after every layer/window against the same baseline implementation.
