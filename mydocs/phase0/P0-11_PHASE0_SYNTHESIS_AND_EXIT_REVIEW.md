@@ -112,7 +112,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-02 | Critical | Runtime capability checks are distributed | Shape/type predicates can pass without proving hardware support | Centralize or audit capability at public launch boundaries |
 | R-03 | Critical | A3B prefill may select Blackwell direct FP4 | `fp4_l` predicate lacks a visible architecture term | SM89 must force MMQ for every prompt length |
 | R-04 | High | A3B NVFP4 grouped decode is not physically proven | Generic NVFP4/DP4A route exists in source | Compile/execute exact path on SM89; compare with CPU/reference |
-| R-05 | Medium | Mandatory A3B projection coverage through `dense_i8` section must be confirmed | Loader/placement contract satisfies Dense-SK width, alignment and output-row predicates | Enumerate projection names and verify physical SM89 Dense-SK parity; no new kernel expected unless a tensor bypasses this path |
+| R-05 | Medium | A3B dense decode paths have distinct shape contracts | Dense-SK covers eligible K=2048/4096 projections; shared expert K=512 uses `shared_expert` / `native_mmvq`; prompt dense_i8 is a separate TMA path (R-21) | Verify all decoder projection callers, row formats and shared-expert Q8_1 MMVQ; validate prompt separately under PH1-18 |
 | R-06 | Medium | QSA half-query fused projection is a separate 2560-wide path | A3B `N=2048` does not select `qsa_qproj_half` | Keep Flash-Next's 2560-wide path as an independent track |
 | R-07 | Critical | A3B prompt GDN uses an SM90-only mbarrier-init fence scope; existing parity does not test BF16 A3B entrypoint | `gdn_prompt.cu:491` emits cluster fence after CTA-local mbarriers; `gdn_chunk_parity.cu` calls FP32 `gdn_recurrence`, while prefill calls BF16 overload | Preserve CTA-local barrier ordering without the SM90 cluster fence; add BF16 production-entrypoint parity and compile/run on SM89 |
 | R-08 | Critical | GDN decode ordinary recurrence wrappers still choose cluster RecK/SegK below SM90 | Split recurrence APIs exist but are selected only in specific caller branches | Route all SM89 normal and segmented A3B decode recurrence through split kernels; verify state parity |
@@ -141,7 +141,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | All mandatory A3B Blackwell-only dependency/caller chains, including prompt dense INT8/HC FP8, decode HC FP8, GDN, NVFP4 and head TMA/cluster code | OPEN — P0-04 PARTIAL; PH1-04, PH1-16, PH1-18 defined |
 | A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
 | QSA/GDN/KV prefill/decode state lifecycle, including BF16 GDN prompt barriers, split decode recurrence and QSA union/split-D branches | OPEN — P0-06 IN_PROGRESS; PH1-05, PH1-14, PH1-15 defined |
-| A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
+| A3B routed MoE, shared-expert native-MMVQ and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
 | A3B PLE/embedding/head loader and W8A8 Ada target split | OPEN — P0-05/P0-09 IN_PROGRESS; PH1-09, PH1-13 defined |
 | Memory ownership, copy completion and capacity model, including QSA KV floors, expert cache auto-reserve, container-aware RAM headroom, PLE row cache and profile/package dependency | OPEN — P0-08 IN_PROGRESS; PH1-17 defined |
 | Every mandatory A3B model operation linked to an Ada path, including prompt dense INT8 and HC FP8 down product | OPEN — P0-09 IN_PROGRESS; PH1-04/18 defined |
