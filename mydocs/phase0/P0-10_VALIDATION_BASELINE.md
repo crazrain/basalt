@@ -56,7 +56,9 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - SM89 QSA top-k selection uses a non-cluster reference/register/wide path; the cluster launch predicate rejects major 8 before launch.
 - QSA TF32/BF16 block scoring accepts compute-capability major 8 when its shared-memory opt-in succeeds; the generic scoring fallback remains tested.
 - QSA prompt attention exercises the `q4_moe` A3B-head variant using FP16 `mma.sync` and `cp.async`; decode attention uses the corresponding ordinary path.
-- QSA indexer/block IDs (including tie-breaking/order), KV append/resolve/gather, attention outputs and session state pass parity at A3B geometry.
+- QSA indexer/block IDs (including tie-breaking/order), FP16/INT8 KV append/gather, attention outputs and session state pass parity at A3B geometry.
+- Mode 1 pinned-host streaming separately validates resolve, page-miss selection, 16-byte uint4 copies, slot replacement and stream counters; it is not used to conceal a mode-0 failure.
+- Record the K/V-only memory floor at every context test: 20,480 B/token FP16 and 10,560 B/token INT8 across A3B's 10 QSA layers.
 - No sanitizer error in the tested mandatory paths.
 
 ### Model and serving correctness
@@ -129,7 +131,7 @@ This document defines validation design using the current source and existing te
 | NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around `FP4_MIN_TOKENS`; full prompt path |
 | NVFP4 decode | Format tables and CPU native expert kernels | Source-level format support and grouped-kernel instantiations | Exact SM89 code generation, A3B output parity and expert tier movement |
 | GDN recurrence | Existing recurrence/window tests | Individual algorithms and shape cases | SM89 dispatch through split APIs for all normal/segmented/fork branches; state parity |
-| QSA/KV | Existing attention, selector and KV tests | Individual kernels and format variants; source guards show SM89 non-cluster top-k fallback and ordinary prompt/decode attention candidates | Physical SM89 test must assert cluster launch is skipped, compare block IDs/order, and validate A3B prompt/decode/verify KV lifecycle and append-resolve-gather parity |
+| QSA/KV | Existing attention, selector and KV tests | Individual kernels/codecs, formats and page mapping; source maps mode-0 resident and mode-1 pinned-host stream routes | Physical SM89 tests must assert no cluster launch, compare block IDs/order, validate FP16/INT8 append-resolve-gather-attend and session reset, then separately validate streaming copies/counters and memory floors |
 | Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
 
 ### HC FP8 reference-test contract
