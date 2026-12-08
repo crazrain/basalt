@@ -85,7 +85,9 @@ bool Verifier::WindowRecorder::gdn(int64_t l, const LayerView& v, bool read_q8, 
     // a batch window may take the fused recurrence where the qkv and z projections are one pair launch
     const bool pair_ok = kernels::dense_tc_pair_supported(wqkv->native_type, wg->native_type, (int) N) &&
                          ((uintptr_t) wqkv->native_data & 15) == 0 && ((uintptr_t) wg->native_data & 15) == 0;
-    const int gdnf = ((!v_.batch_rec_ || pair_ok) && dec_gdn_rec_supported((int) N) && n <= kVerifySegMaxT) ? dec_gdnf_mode() : 0;
+    // the fused GDN recurrence (cluster + PDL + split) is sm_90+; below it the unfused baseline below runs
+    const int gdnf = (kCudaCC >= 90 && (!v_.batch_rec_ || pair_ok) && dec_gdn_rec_supported((int) N) && n <= kVerifySegMaxT)
+                         ? dec_gdnf_mode() : 0;
     auto rec = [&](const DecRecArgs& ra) {
         // the batched segment recurrence is the cluster kernel: builds without clusters (sm_89) take the plain one
         if (v_.batch_rec_ && kCudaCC >= 90) dec_gdn_rec_seg(ra, v_.segb_, (size_t) gi * gdn_floats, n, n, cs);
