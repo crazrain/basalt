@@ -118,7 +118,7 @@ The shared expert is part of every A3B MoE layer, but it is **not** another rout
 
 - **Caller:** src/models/qwen4exp/decode/verify/record_layer.cpp:467-489.
 - For the standard dense_i8 pack, shared_expert_multi() and shared_expert_multi_rows() receive kNativeI8Row gate/up/down weights.
-- shared_expert.cu:142-147 and 179-185 selects native_i8row_mmvq_multi() for gate/up when both are I8Row. The down helper uses native_i8row_swiglu_down() when its shape/window predicate passes, otherwise Q8_1 quantization plus native_mmvq().
+- shared_expert.cu:142-147 and 179-185 selects native_i8row_mmvq_multi() for gate/up when both are I8Row. The down helper uses native_i8row_swiglu_down() when its shape/window predicate passes, otherwise Q8_1 quantization plus native_mmvq(). The I8Row down fast path is limited to T<=3; wider verify windows use the Q8_1 fallback.
 - **SM89 requirement:** validate T=1..3 fast down path and T=4..320 Q8_1/native-MMVQ fallback, including multi-row stream variants, row ordering, 320-row chunking, pointer alignment and scale application.
 
 ### 5.4 Keep three expert families separate
