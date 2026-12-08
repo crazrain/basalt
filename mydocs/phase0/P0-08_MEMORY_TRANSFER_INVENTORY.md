@@ -30,6 +30,29 @@ The expert blob includes the NVFP4 FP32 scale tail. `src/kernels/cpu/native_expe
 
 The A3B model page says the n-gram table is IQ4_NL and is read from SSD by default; `--ple-io ram` locks it in host RAM. This is a significant host-memory and storage-I/O decision. It should remain a separate measured variable from expert residency and KV cache.
 
+### PLE side-table path and memory ownership
+
+The standard A3B prompt path does not pin or copy the complete IQ4_NL n-gram table to VRAM:
+
+- The adapter declares `per_layer_token_embd.weight` as a PLE side table. `PleIoOptions` defaults to Direct; Direct mode uses a bounded `PleReader` against the source file. `--ple-io ram` creates a locked RAM-backed reader and must be measured separately.
+- The prompt path computes the 16 row IDs on the host, gathers and dequantizes only the selected IQ4_NL rows into FP32 staging, then copies the current chunk to the device. Two host buffers and stream events allow the next chunk's row read to overlap current GPU work.
+- The active A3B shape is 2048 wide; PLE row width is derived from `n_embd/16` (128), and row bytes must be computed from actual GGUF metadata. Do not use Flash-Next's 160-wide row-size comment as the A3B memory value.
+- `ple_dev_gather` is a separate mapped-host RAM option. It is not the default path traced from the A3B prompt caller. Keep its mapped-host footprint separate if it is later enabled.
+
+### Q8_0 token embedding path and memory ownership
+
+- `NativeEmbed::load` attempts pinned/mapped host allocation for the Q8_0 embedding, obtains a CUDA device alias, and may retain selected hot rows in VRAM.
+- The `iq_embed_rows` device kernel reads the mapped table and dequantizes selected token rows. This is ordinary global-memory access; it does not rely on TMA or cluster APIs.
+- If host mapping/allocation fails, the existing loader can fall back to a VRAM copy. This is a functional fallback but may compete with model weights, experts, KV and output-head scratch for the 24 GB budget.
+- Record mapped bytes, pinned bytes, hot-row VRAM bytes, fallback allocation, lookup latency and PCIe traffic. Do not silently report the fallback as mapped-host success.
+
+### W8A8 output-head staging and build boundary
+
+- The standard A3B `head_i8` section is loaded as INT8 codes plus FP32 row scales. The ordinary one-token `NativeHead::run` path quantizes to Q8_1 and calls W8A8.
+- Current `gemm_segmented` uses a DP4A GEMV for `T<=8`; `T>8` enters a separate TMA GEMM. The containing `prefill_i8` library is currently a Blackwell A-variant target. The DP4A head arithmetic therefore needs a separately built Ada object/target; the TMA GEMM must remain outside SM89 code generation.
+- First acceptance uses `T=1` ordinary decode. A verifier window over eight rows needs a chunked DP4A or another non-TMA route; until then it is outside the first Ada acceptance boundary.
+- Include head activation scratch, output rows and any vocabulary/logit buffer in VRAM accounting. Do not count a source-level DP4A branch as usable until its object is present in the SM89 link graph.
+
 ### Async transfer and staging
 
 The model uses host/device movement and asynchronous scheduling in its expert and attention paths. Any TMA-dependent staging must have a non-TMA replacement on SM89. Ada has `cp.async` and ordinary copy options, but does not have Hopper/Blackwell TMA.
@@ -47,16 +70,19 @@ Source feature references are recorded in `P0-04_BLACKWELL_FEATURE_DEPENDENCIES.
 
 No exact A3B one-card resident budget is recorded here because it depends on the chosen cache size, context, active slots, draft mode, KV precision, PLE mode and scratch/resource policy. The first implementation must report the following components separately:
 
-`VRAM_total = weights_resident + experts_resident + KV + scratch + graph_pools + staging + allocator_slack`
+`VRAM_total = weights_resident + experts_resident + embedding_hot_rows + KV + head_output + scratch + graph_pools + staging + allocator_slack`
 
-`Host_total = model_backing + expert_pool + pinned_staging + PLE_RAM + tokenizer/runtime + OS_headroom`
+`Host_total = model_backing + expert_pool + mapped_embedding + PLE_RAM + PLE_reader_cache + pinned_staging + tokenizer/runtime + OS_headroom`
 
 Required measurements:
 - Peak and steady-state VRAM by category.
 - Resident routed experts per layer and total bytes.
 - CPU-served expert count/rows and time.
 - Pinned vs pageable host allocation size.
-- PLE resident bytes, page faults/read throughput and direct-I/O latency.
+- PLE Direct-reader cache rows/bytes, SSD bytes/read throughput, page faults, CPU gather/dequant time and Direct-vs-RAM mode.
+- PLE FP32 staging-buffer bytes, ping-pong buffer identity, H2D bytes/time and event overlap.
+- Q8_0 embedding mapped/pinned host bytes, optional hot-row VRAM bytes, host-registration result and full-VRAM fallback bytes.
+- Output-head Q8_1 activation scratch, head_i8 row scales, logit/output buffers and selected DP4A-vs-TMA dispatch mode.
 - KV bytes per token, context length, active slot count, residency mode (fully resident vs pinned-host streaming) and pinned host mirror bytes.
 - Scratch and graph-pool peaks during prefill, verify and decode.
 - PCIe bytes, transfer count, transfer latency and overlap ratio.
@@ -99,10 +125,11 @@ These figures exclude indexer pooled-key state, tails/dead rows, page tables, po
 1. Begin with one visible GPU and one serving slot. This isolates primary SM89 from peer behavior and avoids conflating two-device scheduling.
 2. Start with a bounded expert cache and a short context. Record GPU/CPU tier split rather than attempting to pin all experts.
 3. Validate NVFP4 expert blobs and tails through GPU and CPU tiers.
-4. Measure PLE `direct` and `ram` as separate configurations; do not combine the results.
-5. Establish FP16 KV baseline, then INT8 KV; at 1M context, do not attempt fully resident FP16 on the 24 GB card.
-6. Add longer contexts and more slots only after per-token KV and scratch growth are known.
-7. Consider draft and vision allocations only after core text inference has passed.
+4. Measure PLE `direct` and `ram` as separate configurations; do not combine the results. Direct mode reports reader-cache and SSD metrics; RAM mode reports the full locked table size.
+5. Validate Q8_0 `NativeEmbed` mapped-host alias and hot-row allocation independently from PLE; test host-map failure and the full-VRAM fallback.
+6. Establish FP16 KV baseline, then INT8 KV; at 1M context, do not attempt fully resident FP16 on the 24 GB card.
+7. Add longer contexts and more slots only after per-token KV and scratch growth are known.
+8. Consider draft and vision allocations only after core text inference has passed.
 
 ## 6. Memory and transfer failure cases
 
@@ -112,6 +139,8 @@ These figures exclude indexer pooled-key state, tails/dead rows, page tables, po
 | Partial asynchronous copy | Publish only completed batches; do not mark an expert resident before its bytes and tail are complete |
 | Cache eviction during active use | Respect consumer completion event before slot reuse |
 | PLE read miss or I/O failure | Surface an explicit error/fallback; do not silently use unrelated rows |
+| PLE H2D ping-pong slot reused before copy completion | Wait on the consuming event before host overwrite; preserve row-to-token ordering |
+| NativeEmbed host registration fails | Report and account for full-VRAM fallback; fail cleanly if the remaining VRAM budget is insufficient |
 | KV allocation pressure | Fail or reduce capacity through an explicit policy; never corrupt state or silently truncate attention |
 | Scratch exceeds SM89 shared-memory limit | Choose a smaller supported kernel or explicit fallback before launch |
 | TMA/cluster-only route selected | Reject at dispatch or choose an Ada implementation before launching |
@@ -121,7 +150,9 @@ These figures exclude indexer pooled-key state, tails/dead rows, page tables, po
 
 - [ ] Map every A3B model allocation and tier owner.
 - [ ] Trace the runtime expert-cache budget and residency planner inputs.
-- [ ] Trace pinned, mapped, direct-I/O and async transfer lifetimes, including the QSA mode-1 pinned mirror and kv_stream_resolve copy completion.
+- [ ] Trace pinned, mapped, direct-I/O and async transfer lifetimes, including the QSA mode-1 pinned mirror, PLE Direct/RAM staging and `kv_stream_resolve` copy completion.
+- [ ] Trace `NativeEmbed` mapped-host allocation, hot-row residency and full-VRAM fallback.
+- [ ] Trace W8A8 `head_i8` scratch/output allocations and verify the SM89 DP4A head target is separate from the Blackwell TMA GEMM.
 - [ ] Include A3B's 10-layer QSA KV byte floors in context/residency budgets; do not infer 1M full-resident capacity from K/V-only math.
 - [ ] Identify every TMA/cluster-dependent copy or synchronization stage.
 - [ ] Record shared-memory limits for each critical Ada tile.
