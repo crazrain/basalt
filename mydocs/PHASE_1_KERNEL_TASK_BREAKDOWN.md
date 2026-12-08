@@ -223,11 +223,11 @@ Work items PH1-03 through PH1-09 and PH1-13 may be developed in parallel branche
 1. Add a clear architecture-aware GDN compatibility contract for both prompt and decode.
 2. For the prompt path, establish whether the cluster-scope mbarrier-init fence can be removed or replaced by a CTA-local ordering sequence. The existing barriers are `shared::cta`; prove the producer/consumer memory ordering before changing it.
 3. For SM89 decode, all non-segmented recurrence work must select `SplitK`; all segmented/batch-verify recurrence must select `rec_split_seg_kernel` path.
-3. Trace every `record_gdn.cpp` branch individually: `gs_split`, `batch_rec_ && batch_gdn_in_place`, normal `rec` lambda, `pk_z`, `gdnf_fork`, and non-fork `gdnf`.
-4. Preserve the existing fork / side-stream event order. If split recurrence separates norm/output, ensure `ra.o`, gates and the follow-up `dec_gdn_rec_norm()` match the original dataflow.
-5. Preserve segmented state offsets, row descriptors, destination offsets and commit semantics.
-6. Do not remove the Blackwell clustered path; keep it selected for supported Blackwell devices.
-7. Verify the unfused GDN middle-chain path separately from prompt and decode recurrence. A safe prompt fence or decode recurrence kernel does not establish the entire GDN stage is safe.
+4. Trace every `record_gdn.cpp` branch individually: `gs_split`, `batch_rec_ && batch_gdn_in_place`, normal `rec` lambda, `pk_z`, `gdnf_fork`, and non-fork `gdnf`.
+5. Preserve the existing fork / side-stream event order. If split recurrence separates norm/output, ensure `ra.o`, gates and the follow-up `dec_gdn_rec_norm()` match the original dataflow.
+6. Preserve segmented state offsets, row descriptors, destination offsets and commit semantics.
+7. Do not remove the Blackwell clustered path; keep it selected for supported Blackwell devices.
+8. Verify the unfused GDN middle-chain path separately from prompt and decode recurrence. A safe prompt fence or decode recurrence kernel does not establish the entire GDN stage is safe.
 
 **Acceptance:**
 - Production `gdn_prompt.cu` compiles for SM89 with no `.op_restrict` / `.cluster` fence instruction in the Ada path.
