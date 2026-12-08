@@ -2,7 +2,7 @@
 
 **Status:** IN_PROGRESS — test entry points and acceptance method are documented; physical SM89 measurements do not yet exist in this investigation.  
 **Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`.  
-**Detailed acceptance tasks:** [PH1-01..PH1-17](../PHASE_1_KERNEL_TASK_BREAKDOWN.md).
+**Detailed acceptance tasks:** [PH1-01..PH1-18](../PHASE_1_KERNEL_TASK_BREAKDOWN.md).
 
 ## 1. Current evidence limits
 
