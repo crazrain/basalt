@@ -37,11 +37,13 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-08 | QSA, KV and sequence lifecycle | PH1-02, PH1-03 | P0 | A3B attention and state lifecycle run on Ada-safe paths |
 | PH1-09 | A3B loader, PLE, embedding and head | PH1-01, PH1-02 | P0 | Standard pack loads without expert or HC re-quantization |
 | PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
+| PH1-14 | GDN prompt CTA-local mbarrier init and BF16 path | PH1-01, PH1-02 | P0 | A3B BF16 prompt GDN compiles on SM89; no cluster fence; state parity passes |
+| PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
 | PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13 | P0 | One RTX 4090 / one slot / text-only generation |
 | PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
 
-Work items PH1-03 through PH1-09 and PH1-13 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface; PH1-13 also depends on the PH1-09 head_i8 loader contract. The merge order remains dependency-gated.
+Work items PH1-03 through PH1-09 and PH1-13 through PH1-15 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface; PH1-13 also depends on the PH1-09 head_i8 loader contract. The merge order remains dependency-gated.
 
 ---
 
@@ -396,6 +398,77 @@ Work items PH1-03 through PH1-09 and PH1-13 may be developed in parallel branche
 - The T=8/T=9 boundary is explicit: T=9 either selects a verified chunked Ada fallback or is rejected as an unsupported verifier window; it never enters the Blackwell TMA kernel.
 - SM120/SM121 continues to execute the existing TMA GEMM path and its current epilogue/split-K tests.
 - The first end-to-end A3B text run reaches a token using the Ada head path and records the dispatch decision.
+### PH1-14 — GDN prompt CTA-local mbarrier initialization and BF16 path
+
+**Priority:** P0 / mandatory for A3B prompt inference  
+**Primary files:**
+- `src/kernels/cuda/gdn_prompt.cu`
+- `include/basalt/kernels/gdn_prompt.hpp`
+- `src/models/qwen4exp/prefill/gdn.cpp`
+- `tests/models/qwen4exp/prefill/gdn_chunk_parity.cu`
+- shared `kernels` build target in root CMake
+
+**Source facts:**
+- `gdn_chunk_kernel` initializes `sm.full[]` and `sm.empty[]` with `mbarrier.init.shared::cta.b64`, all located in the CTA's own dynamic shared memory.
+- Every producer/consumer warp participating in those barriers belongs to the same CTA. The kernel follows initialization with `__syncthreads()`.
+- After the CTA sync, the current source unconditionally emits `fence.mbarrier_init.release.cluster`.
+- PTX ISA target notes state cluster scope and release/acquire fence semantics require SM90. The PTX mbarrier section states that `mbarrier.init.shared::cta` itself requires SM80+, and demonstrates initialization followed by `bar.sync` for CTA-local use.
+- The actual A3B prompt caller `Prefill::Run::Chunk::gdn` uses BF16 projections and calls `gdn_recurrence_bf16`, which reaches the same `gdn_chunk_kernel` through `recurrence_impl`.
+- Existing `gdn_chunk_parity.cu` calls the FP32 `gdn_recurrence` overload in its main and split checks. It does not currently provide a direct A3B BF16-path parity test.
+
+**Implementation intent:**
+1. Keep the mbarriers CTA-local. Do not widen their address scope or introduce cluster semantics.
+2. Remove the unconditional cluster-scope mbarrier initialization fence from the SM89 object; preserve the following CTA barrier and prove its happens-before relationship to every consumer.
+3. If a shared helper needs a fence for another architecture/path, make scope selection compile-time and architecture-correct rather than emitting cluster scope for SM89.
+4. Keep the existing cp.async producer arrival / consumer empty barrier phase counts and ordering unchanged.
+5. Add a BF16 variant to the parity test that calls the actual production `gdn_recurrence_bf16` entrypoint with BF16 QKV/Z inputs, A3B state shape, and the 48-value-head geometry used by the pack.
+6. Compare BF16 output rows, recurrent FP32 state, convolution history, normalization and optional Q8_1 output against an independent reference and current Blackwell behavior.
+7. Include full 16-token chunks, partial chunks, split calls whose second chunk begins off the 16-token grid, and session state continuation/reset.
+
+**Acceptance:**
+- SM89 code generation contains no `fence.mbarrier_init.release.cluster` in `gdn_prompt.cu`; CTA-local `mbarrier.init.shared::cta` and barrier ordering remain valid.
+- Actual `gdn_recurrence_bf16` A3B path compiles and runs on RTX 4090.
+- BF16 output, recurrent state and conv history pass defined numeric tolerances against reference.
+- Full/partial chunk and two-call split tests pass; Compute Sanitizer synccheck/racecheck are clean.
+- SM120/SM121 path retains its existing fence/synchronization behavior unless an independently justified common-code change is proven safe.
+
+**Architecture evidence:** [NVIDIA PTX ISA — mbarrier.init](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-init) describes CTA-local initialization with a CTA barrier; [PTX ISA 9.0 fence target requirements](https://docs.nvidia.com/cuda/pdf/ptx_isa_9.0.pdf) records that cluster scope and acquire/release fence qualifiers require SM90 or newer.
+
+
+### PH1-15 — QSA prompt-union attention parity and capacity fallback
+
+**Priority:** P0 / mandatory A3B prompt attention acceptance  
+**Primary files:**
+- `src/models/qwen4exp/prefill/qsa.cpp`
+- `src/models/qwen4exp/kernels/qsa_prompt_union.cu`
+- `src/models/qwen4exp/kernels/qsa_prompt_attn.cu`
+- `tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp`
+- QSA prompt union test target in root CMake
+
+**Source facts:**
+- The A3B caller has 16 query heads and enters the block-union prompt path before the per-query batch/decode fallback when the KV format/rotation conditions permit it.
+- `qsa_prompt_union.cu` stages keys/values with `cp.async` and computes attention using ordinary FP16 `mma.sync.m16n8k16`. The inspected union TU contains no TMA or thread-block cluster instruction.
+- The kernel groups eight adjacent queries in a CTA, builds a deterministic ascending union of selected blocks, and uses a bounded union cap. An oversized union is represented as a split-D tile so the work can be handled per query rather than scanning a mostly masked oversized union.
+- `qsa_prompt_attn_parity.cpp` currently compares the batch prompt attention path with decode-batch and an FP64 host reference. That does not directly test `qsa_prompt_attn_union` or its split-D / resource-refusal branches.
+- The QSA top-k cluster implementation is compile-time guarded for SM90+; older architecture builds use the ordinary CTA register/wide fallback. Keep that selector decision separate from the prompt-union kernel.
+
+**Implementation intent:**
+1. Preserve the deterministic block-union membership bitmap, ascending block order, query-to-tile association and split-D fallback semantics.
+2. Confirm the A3B standard FP16/INT8 KV pool formats select the correct union or non-union path; do not infer from synthetic format coverage.
+3. Add direct tests for `qsa_prompt_attn_union` and BF16 variant where the A3B call can select it.
+4. Force an ordinary union below the cap, an oversized union that selects split-D, and a resource/opt-in refusal that causes the caller's per-query fallback.
+5. Exercise the real `prefill/qsa.cpp` dispatch so the test validates the same branch ordering and gating as production.
+6. Compare against `qsa_prompt_attn_batch` and an FP64 host reference; check selected block IDs, query independence, output error and any INT8 o-projection epilogue image written by the union path.
+7. Include both FP16 and INT8 K/V pools, gated/ungated variants, query counts around the 8-query tile boundary, and partial final tiles.
+
+**Acceptance:**
+- Exact A3B geometry runs the union path on SM89 when eligible.
+- Oversized union and forced resource refusal correctly fall back to split-D or per-query attention without changing selected block IDs.
+- Output parity and row-wise INT8 epilogue parity pass against references.
+- The SM89 code object contains no cluster/TMA instruction from the union path; its async staging is CTA-local `cp.async`.
+- Blackwell and existing per-query QSA paths retain their current dispatch behavior.
+
+
 ### PH1-10 — One-GPU text serving integration
 
 **Priority:** P0  
@@ -459,7 +532,7 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `dense_tc()` / `dense_tc_pair()` → `dense_sk()` | PH1-03 | Use Dense-SK only when exact A3B predicates pass; no SM90 fallback |
 | `mma_fp8_e4m3()` | PH1-04 | Add standard per-tensor E4M3 MMA for SM89 |
 | `hc_fp8_mix_read(T=1)` | PH1-04 | Run non-TMA Ada implementation, preserve scale order |
-| `gdn_recurrence_bf16()` / `gdn_chunk_kernel` | PH1-05 | Replace mandatory SM90-only mbarrier-init fence with a validated CTA-local sequence |
+| `gdn_recurrence_bf16()` / `gdn_chunk_kernel` | PH1-14 | Replace mandatory SM90-only mbarrier-init fence with a validated CTA-local sequence; add BF16 parity |
 | `dec_gdn_rec()` / `dec_gdn_rec_seg()` | PH1-05 | Dispatch to split kernels on SM89 |
 | `dec_gdn_rec_split()` / `dec_gdn_rec_seg_split()` | PH1-05 | Preserve state/norm/event flow across every caller branch |
 | `experts.hpp::fp4_l` | PH1-06 | Force false on SM89; use NVFP4 MMQ |
@@ -467,7 +540,7 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `DecMoe::vram=-1` / `native_expert_grouped` | PH1-07 | Keep A3B 2048×512 generic route; inspect alternate writers |
 | `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
 | `qsa_qproj_half` with `N==2560` | PH1-08/12 | Not selected by A3B (N=2048); separate kFlash gate |
-| `qsa_prompt_attn_union` | PH1-08 | A3B prompt caller tries this before per-query fallback; standard FP16 MMA + cp.async | Add dedicated A3B union/split-D parity; current batch-attention parity does not cover this entrypoint |
+| `qsa_prompt_attn_union` | PH1-15 | A3B prompt caller tries this before per-query fallback; standard FP16 MMA + cp.async | Add dedicated A3B union/split-D parity; current batch-attention parity does not cover this entrypoint |
 | `PleTable::gather_rows` / `Prefill::Run::ple_land` | PH1-09 | Direct SSD/RAM row gather to host FP32 staging then async H2D ping-pong upload | Verify A3B active row width, Direct/RAM equality, event ordering and memory/I/O telemetry |
 | `NativeEmbed::load` / `iq_embed_rows` | PH1-09 | Q8_0 mapped-host alias + hot VRAM rows; ordinary per-token row dequant | Test host registration, row identity and full-VRAM fallback |
 | `NativeHead::run` → `w8a8_head` (fixed T=1) | PH1-13 | Single-token wrapper candidate; DP4A short-window path | Link Ada DP4A object and test ordinary single-token output |
@@ -492,9 +565,11 @@ A task can be marked complete only if both its code review and its acceptance ev
 4. PH1-06/07: NVFP4 prefill/decode.
 5. PH1-08/09: QSA/KV, PLE/embedding and pack loaders.
 6. PH1-13: A3B W8A8 head DP4A split and verifier-window policy.
-7. PH1-10: end-to-end A3B text serving.
-8. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
-9. PH1-12: Flash-Next and optional capabilities.
+7. PH1-14: GDN prompt barrier and BF16 path.
+8. PH1-15: QSA prompt-union correctness and fallback coverage.
+9. PH1-10: end-to-end A3B text serving.
+10. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
+11. PH1-12: Flash-Next and optional capabilities.
 
 If a mandatory subsystem cannot be completed, stop model-level claims at that boundary and document the explicit limitation. Do not compensate by silently routing all work to CPU or weakening model format requirements.
 
