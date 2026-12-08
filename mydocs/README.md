@@ -10,6 +10,15 @@ This directory contains the planning and source-analysis documents for adding na
 - This phase is documentation and investigation only. No source, build, workflow, model, or runtime changes are authorized by these documents.
 - Implementation may begin only after Phase 0 exit review and explicit user approval.
 
+## First-port model scope
+
+- Primary acceptance target: **Qwen3.8-Flash-Next on the `qwen4exp` architecture path**.
+- Confirmed excluded from the first-port target: GLM-5.3-Flash and DeepSeek-V4.1.
+- Deferred, not rejected: ERNIE-5.5, Hy4-flash and Gemma 4.
+- Undecided: Inkling 2.
+- Initial modality: language/text inference; vision and multimodal input are separate scope.
+- PLE remains in scope wherever required by the checkpoint. MTP/speculative decoding is optional only if the checkpoint/runtime contract permits ordinary decoding without it.
+
 ## Documents
 
 | Document | Purpose |
