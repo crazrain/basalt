@@ -1,6 +1,6 @@
 # P0-03 — Qwen4Exp CUDA Kernel and Runtime Call-Graph Map
 
-**Status:** IN_PROGRESS — Qwen4Exp tracked CUDA files and primary decode/prefill call paths mapped; further architecture-feature disposition remains in P0-04  
+**Status:** COMPLETE — Qwen4Exp tracked CUDA ownership and runtime call paths mapped in P0-04  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`
 
 ## 1. Qwen4Exp CUDA build ownership
