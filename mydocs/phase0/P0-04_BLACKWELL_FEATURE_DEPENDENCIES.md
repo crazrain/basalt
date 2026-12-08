@@ -546,3 +546,15 @@ The unguarded/uncertain source-level blockers explicitly carried into PH1-16 are
 3. Qwen4Exp `hc_fused.cu` and its `hc_fused_a3b.cu` include variant — TMA bulk/tensor-map operations and cluster-scope mbarrier fence, with runtime major-12 check but no observed SM90+ compile guard.
 
 The inventory is not declared exhaustive until PH1-16's repository-wide scan covers all production CUDA translation units and textual includes.
+
+
+### F04-A3B-09 — W8A8 DP4A GEMV is co-located with Blackwell-only TMA GEMM
+
+- **Status:** CONFIRMED build-target mismatch; exact Ada extraction remains an implementation task.
+- **Sources:** `src/prefill/i8_gemm.cu:1-7,108-121,185-197,315-332,576-583,651-689`; `include/basalt/prefill/i8_gemm.hpp:41-50`; `src/models/qwen4exp/kernels/dense_w8a8.cu:90-126`; root `CMakeLists.txt:2518-2521`; `src/models/qwen4exp/qwen4exp.cmake:60-66`.
+- **Observed:** one translation unit contains the TMA tensor-map GEMM (mbarrier and `cp.async.bulk.tensor.2d`, including a cluster-scope mbarrier-init fence) and the short-window `gemv_kernel<T>` DP4A path. `gemm_segmented` dispatches to `gemv_segmented` for `tokens <= kGemvMaxT (8)`; larger token counts use the tiled TMA GEMM.
+- **Target:** root CMake assigns `prefill_i8` to `BASALT_CUDA_ARCH_A`, and Qwen4Exp's kernel target links that library. This is correct for Blackwell, but does not provide the DP4A GEMV as an SM89 object.
+- **Actual callsites:** ordinary generation is T=1 through `load/token_path.cpp:141-144` → `NativeHead::run`; verifier calls `w8a8_head` with actual window T through `record_head.cpp:89-92`.
+- **Implication:** the Ada work is not a runtime-only branch fix. Extract `gemv_kernel<T>`, `gemv_segmented` and the minimum common plane/scale helpers into an Ada target or otherwise compile-guard the TMA half. Preserve the Blackwell `prefill_i8` path for T>8.
+- **Test gap:** `tests/kernels/i8_gemm_epilogue_test.cpp` links the existing `prefill_i8` target; its T=1/5/8 coverage does not prove an Ada-built object. Add a separate test target linked to the Ada GEMV implementation, and assert T=9 never enters TMA.
+
