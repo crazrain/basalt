@@ -252,3 +252,42 @@ Source pointers: [Basalt shape definitions](https://github.com/jesdga95/basalt/b
 The upstream checkpoint metadata is also distinct: Qwen3.8-Flash-Next declares `qwen4_exp` / `Qwen4ExpForConditionalGeneration`, whereas Qwen4-35B-A3B declares `qwen4_moe` / `Qwen4MoeForConditionalGeneration`. Basalt's converter/model pack maps both to the internal `qwen4exp` engine path; external model_type must not be confused with the pack's architecture id.
 
 This is a static source/document comparison. It does not establish that either model, or any of its A3B-specific kernels, is SM89-compatible.
+
+---
+
+## 3.13 NVFP4 policy decision for Qwen4-35B-A3B
+
+This section is tied to source baseline `03e897d4d5534075733607eddce2e04832d4c213` and separates the **NVFP4 stored format** from the **Blackwell-native FP4 compute path**.
+
+### Decision
+
+- **P0 / required:** load the standard Qwen4-35B-A3B pack with NVFP4 routed experts, preserve native expert blobs and the FP32 tail `{s_gate, s_up, s_down, 0}`, and provide working prefill/decode/CPU-tier execution.
+- **P0 / prefill:** use the existing NVFP4 MMQ path on SM89. MMQ uses Q8_1 activations and INT8 Tensor Core products; `mmq_common.cuh` explicitly has an SM89 compile path.
+- **P0 / dispatch fix:** the current `experts.hpp` predicate can set `fp4_l` for a native NVFP4 layer once `T >= FP4_MIN_TOKENS`, without a visible architecture check. SM89 must force `fp4_l=false` regardless of token count.
+- **P0 / decode:** verify the separate decode NVFP4 path and ensure no SM89 caller selects `kind == 1`, the SM90+ TMA route. `DM_PAIRS` includes the NVFP4/NVFP4 pair, but the `kind` producer and actual A3B launch path still require tracing.
+- **P2 / deferred:** dedicated native block-scaled FP4 MMA and its W4A4 prefill path. It is not required to establish initial NVFP4 format compatibility on SM89.
+
+### Exact source evidence
+
+| Evidence | Source locator | Finding |
+|---|---|---|
+| A3B pack uses NVFP4 routed experts | `docs/model-file/qwen4-35b-a3b.md:14-31,44-52` | The published A3B pack is NVFP4 and scale tails are part of the expert blob |
+| MMQ supports NVFP4 | `include/basalt/prefill/moe_mmq.hpp:1-20,68-74,101-107` | Q8_1 activations, INT8 Tensor Core products, NVFP4 scale-tail copy |
+| NVFP4 MMQ implementation | `src/prefill/mmq/mmq.cuh:350-354` | NVFP4 tile loader and Q8_1/INT8 MMA dot-product function |
+| MMQ architecture floor | `src/prefill/mmq/mmq_common.cuh:28-30` | Accepts compute capability 8.9 and 12.0; rejects below 8.9 |
+| Current direct FP4 selector | `src/models/qwen4exp/prefill/experts.hpp:96-107` | Selects direct FP4 for native NVFP4 once token threshold is reached; no visible device-capability term |
+| Direct FP4 instruction | `src/prefill/moe_fp4.cu:53-61` | Uses `mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X...`, unavailable on SM89 |
+| Native MMQ expert gather | `src/models/qwen4exp/prefill/expert_mmq.cpp:16-20,38-50,56-63` | MMQ path gathers native expert matrices and the FP32 scale tail |
+| Decode NVFP4 pair | `src/models/qwen4exp/kernels/dec_moe.cuh:1048-1056` | NVFP4 gate/up and down are included in the decode pair table |
+| Decode TMA selector | `src/models/qwen4exp/kernels/dec_moe_host.cuh:407-430` | `kind == 1` selects TMA; other branch uses the non-TMA pair launcher |
+| CPU NVFP4 fallback | `src/kernels/cpu/native_expert.cpp:465-474,520-525` | AVX-512 and AVX2 multi-token NVFP4 gate/up/down kernels exist |
+
+### Required follow-up
+
+1. Trace the A3B decode `kind` producer to its device and format eligibility checks.
+2. Confirm NVFP4 non-TMA decode kernel resource/architecture safety at A3B widths.
+3. Add a capability gate before the prefill direct FP4 selector.
+4. Prove the NVFP4 scale tail is preserved through VRAM, pinned host and CPU paths.
+5. Measure quality and performance for MMQ Q8_1 prefill and the selected decode path against the same standard A3B pack.
+
+This decision **does not** claim that all NVFP4 paths are already SM89-compatible. It means the data format is in scope, the prefill MMQ route is the first Ada candidate, the direct Blackwell FP4 optimization is deferred, and decode remains an explicit verification item.
