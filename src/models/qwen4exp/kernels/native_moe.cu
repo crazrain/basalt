@@ -108,6 +108,11 @@ __device__ __forceinline__ unsigned ld_cv(const volatile unsigned* p) {
 __device__ __forceinline__ void st_release_gpu(unsigned* p, unsigned v) {
     asm volatile("st.release.sys.global.u32 [%0], %1;" ::"l"(p), "r"(v) : "memory");
 }
+__device__ __forceinline__ unsigned long long nm_now() {
+    unsigned long long t;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+    return t;
+}
 
 __global__ void dm_combine_kernel(const float* __restrict__ parts, const float* peer_rows, const float* cpu_rows,
                                   const DmPlan* __restrict__ plan, const float* __restrict__ weights,
@@ -204,23 +209,28 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
         if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) {
             if (cpu && cpu_done != nullptr) {
                 st_release_gpu(cpu_seen, ring | 0x80000000u);   // waiting for the pool
-                unsigned spins3 = 0;
+                unsigned long long t0 = 0;
                 while (ld_cv(cpu_done) < ring) {
                     __nanosleep(64);
-                    if (++spins3 == 30000u && tag_done != nullptr)   // ~a second: record what the word held, then leave
-                        *(volatile unsigned*) (tag_done + 46) = ld_cv(cpu_done);
-                    if (spins3 > 60000u) break;
+                    if (t0 == 0) t0 = nm_now();
+                    else if (nm_now() - t0 > 2000000000ull) {   // two seconds: record what the word held, then leave
+                        if (tag_done != nullptr) *(volatile unsigned*) (tag_done + 46) = ld_cv(cpu_done);
+                        break;
+                    }
                 }
                 __threadfence_system();
             }
             st_release_gpu(cpu_seen, pmark ? ring | 0x40000000u : ring);   // (pmark: waiting for the peers' rows)
         }
         if (cpu) {
-            unsigned spins2 = 0;
+            unsigned long long t1 = 0;
             while (ld_cv(cpu_seen) != ring) {
                 __nanosleep(32);
-                if (++spins2 == 30000u && tag_done != nullptr) *(volatile unsigned*) (tag_done + 45) = ld_cv(cpu_seen);
-                if (spins2 > 60000u) break;
+                if (t1 == 0) t1 = nm_now();
+                else if (nm_now() - t1 > 2000000000ull) {   // two seconds: record what the word held, then leave
+                    if (tag_done != nullptr) *(volatile unsigned*) (tag_done + 45) = ld_cv(cpu_seen);
+                    break;
+                }
             }
         }
     }
@@ -247,11 +257,13 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
             float4* const src = const_cast<float4*>(mapped_row(j, 2));
             unsigned spins = 0;
             bool rel = false;
+            unsigned long long t2 = 0;
             while (waiting(v[j])) {
                 if (rel) break;
                 if ((++spins & 63u) == 0u && ld_cv(tag_done) >= ring) { __threadfence_system(); rel = true; }
                 v[j] = __ldcv(src);
-                if (spins == 30000u) {   // ~a second: leave with the row as it is and record what it held
+                if (t2 == 0) t2 = nm_now();
+                else if (nm_now() - t2 > 2000000000ull) {   // two seconds: leave with the row as it is and record it
                     rel = true;
                     if (tag_done != nullptr) *(volatile unsigned*) (tag_done + 44) = __float_as_uint(v[j].x);
                 }
