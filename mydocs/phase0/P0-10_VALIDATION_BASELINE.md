@@ -49,7 +49,7 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - Every mandatory TMA/cluster/DSM dependency has an Ada path or an explicit unsupported/optional status.
 - Direct Blackwell FP4 block-scaled MMA is never launched on SM89.
 - NVFP4 prefill runs through MMQ and retains expert scale-tail semantics.
-- NVFP4 decode uses a verified non-TMA route or a measured CPU fallback; no TMA mode is selected on Ada.
+- NVFP4 decode exercises the A3B 2048×512 `native_expert_grouped` DP4A route; verify the loaded format/layout, scale-tail propagation and that the alternate `dec_moe_vram` TMA mode cannot be selected on SM89.
 - QSA indexer/top-k IDs, GDN recurrent state, KV append/read and expert outputs pass parity at A3B geometry.
 - No sanitizer error in the tested mandatory paths.
 
