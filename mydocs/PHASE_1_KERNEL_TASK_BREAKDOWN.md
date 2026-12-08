@@ -535,11 +535,11 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in p
 - tools/package_release.py
 
 **Source facts:**
-- A3B metadata resolves to profile key qwen4exp-40x256; the matching profile exists in data/profiles, and the release packager includes the full tree.
+- `profile_key()` derives the key from GGUF metadata (`src/models/qwen4exp/cli/options.cpp:16-29`); A3B metadata resolves to profile key qwen4exp-40x256; the matching profile exists in data/profiles, and the release packager includes the full tree.
 - Server mode refuses to start without an expert profile. The default path resolves the profile under the install root; --expert-profile can override it.
-- The automatic GPU expert cache uses measured free VRAM less a multi-component reserve and divides by the exact profile-aligned expert slot stride.
-- The resident RAM planner uses container-aware available/pinnable memory, requested headroom and pin tracking, and includes the expert complement, swap spares, file cache, CPU topology and cgroup quota.
-- A3B IQ4_NL PLE rows are 72 bytes at width 128. Default Direct row cache is 1,048,576 rows (72 MiB nominal payload); I/O concurrency default is 256. RAM mode stages the full table rather than only the cache.
+- The automatic GPU expert cache uses measured free VRAM less the multi-component reserve, divides by the profile-aligned expert slot stride and caps the slot count by the loaded profile's ranked-pair count (`cache_size.cpp:86-205`).
+- The resident RAM planner uses container-aware available/pinnable memory, requested headroom and pin tracking, and includes the expert complement, swap spares, file cache, CPU topology and cgroup quota (`resident_plan.cpp:216-290`).
+- A3B IQ4_NL PLE rows are 72 bytes at width 128 (`ngram.cpp:250-337`). The Direct row-cache API defaults to 1,048,576 rows and 256 in-flight requests (`ngram.hpp:133-140`); RAM mode stages the full table rather than only the cache (`ngram.cpp:343-377`). The Qwen4Exp option defaults match these values (`options.hpp:20-22`), but the adapter-to-open binding is an explicit follow-up item.
 - QSA KV 1M fully resident FP16 K/V alone is 20 GiB; INT8 K/V alone is 10.3125 GiB across 10 A3B QSA layers. This excludes indexer and runtime state.
 
 **Implementation / integration intent:**
