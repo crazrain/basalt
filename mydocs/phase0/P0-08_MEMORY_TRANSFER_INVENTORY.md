@@ -127,7 +127,7 @@ These figures exclude indexer pooled-key state, tails/dead rows, page tables, po
 
 - cli::profile_key(meta) reads general.architecture, <arch>.block_count and <arch>.expert_count from GGUF metadata and returns <arch>-<layers>x<experts>.
 - The A3B adapter documents the qwen4exp architecture. Its 40 layers / 256 routed experts therefore map to qwen4exp-40x256.
-- The repository contains data/profiles/qwen4exp-40x256.prof (Git blob 319e7dee09949cf16ede1e91b213bda7b8eebb56b). The release packager's TREES includes the complete data/profiles directory, so the matching profile is part of the package input.
+- The repository contains data/profiles/qwen4exp-40x256.prof (Git blob 319e7dee09949cf16ede1e91b2139d6d8eebb56b). The release packager's TREES includes the complete data/profiles directory, so the matching profile is part of the package input.
 - qfn_run.cpp resolves data/profiles/<profile_key>.prof when no explicit --expert-profile is given. For --serve, absence of the profile is fatal: serving's verifier assumes the VRAM expert tier has a known ranking.
 - shipped_profiles(key) currently declares a mandatory shipped-profile list only for qwen4exp-48x512; the A3B profile is instead found through the generic direct path. Keep a packaging test that confirms the A3B file is present in every release archive and that startup resolves this exact filename. Do not misclassify the absence from the shipped_profiles() required-list as absence of the A3B profile file.
 
