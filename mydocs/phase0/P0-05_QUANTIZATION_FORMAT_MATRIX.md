@@ -159,10 +159,10 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - **Observed:** `hc_read_f8` and `gr_up_mix_f8` use ordinary CTA/per-tensor E4M3 candidates. The down product enters `fp8_a8_gemm_f32` and its A-variant TMA/block-scaled library.
 - **Implication:** preserve read/up source candidates; introduce the missing Ada down product independently from the decode `hc_fp8_mix_read` replacement.
 
-### F05-14 — A3B shared-expert decode K=512 is a separate native-MMVQ path
+### F05-14 — A3B shared-expert decode uses I8Row SwiGLU-down with MMQ fallback
 
 - **Status:** CONFIRMED source-level call path; SM89 execution/quality validation pending.
-- **Sources:** `include/basalt/models/qwen4exp/shape.hpp:17-29`; `src/models/qwen4exp/decode/layer.cpp:338-365`; `src/models/qwen4exp/decode/verify/record_layer.cpp:467-489`; `src/models/qwen4exp/kernels/shared_expert.cu:107-149,175-192,278-296`; `include/basalt/kernels/native_mmvq.hpp`.
+- **Sources:** `include/basalt/models/qwen4exp/shape.hpp:17-29`; `src/models/qwen4exp/decode/layer.cpp:338-365`; `src/models/qwen4exp/decode/verify/record_layer.cpp:467-489`; `src/models/qwen4exp/kernels/shared_expert.cu:107-149,175-192,278-296`; `src/kernels/cuda/native_mmvq.cu:2943-2945`; `include/basalt/kernels/native_mmvq.hpp`.
 - **Observed geometry:** `Shape.ff` is explicitly documented as the routed and shared expert width; `kA3b` fixes `embd=2048` and `ff=512`. The shared-expert down operation is therefore a 512→2048 product.
 - **Observed standard-pack contract:** `model.cpp:86-102` excludes projection source tensors replaced by `dense_i8`; `dense_i8.cpp:11-49` loads INT8 codes and FP32 row scales and registers selected projection names as `kNativeI8Row`. This includes shared-expert gate/up/down.
 - **Observed decode path:** ordinary single-token `moe_shared()` calls `shared_expert()`; verifier calls `shared_expert_multi()` or `shared_expert_multi_rows()`. For standard `kNativeI8Row` matrices, `shared_expert.cu:142-147,179-185` selects `native_i8row_mmvq_multi()` for gate/up. The I8Row SwiGLU-down predicate is `1<=ncols<=3`, `n_in%512==0`, `n_in<=8192`, and 16-byte weight alignment (`native_mmvq.cu:2943-2945`); A3B K=512 and its 256-byte-aligned dense_i8 row satisfy this fast-path contract for T=1..3. Wider windows quantize the SwiGLU intermediate to Q8_1 and call `native_mmvq()` (`shared_expert.cu:113-114`). This is not Dense-SK and not the optional GGUF legacy-format fallback.
