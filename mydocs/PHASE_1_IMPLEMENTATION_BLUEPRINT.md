@@ -113,8 +113,11 @@ Tasks:
 - Bring up QSA indexer, selection, KV resolve and attention on the Ada-safe route.
 - Bring up GDN projection, gate, recurrence and state update using non-cluster fallback.
 - Bring up HC operations using non-TMA/non-cluster implementation.
-- Establish FP16 KV baseline, then INT8 KV.
+- Establish FP16 KV baseline, then INT8 KV (Q8 group size 64, FP16 scale).
+- Distinguish QSA mode 0 fully VRAM-resident from mode 1 explicit pinned-host streaming. Mode 1 uses ordinary resolve/copy kernels and a full host mirror; it is not a TMA path.
+- Use the source-derived K/V floor across 10 A3B QSA layers: 20,480 B/token FP16 and 10,560 B/token INT8. A 1M FP16 cache is about 20 GiB before any weights or other allocations, so it is not a full-resident RTX 4090 target.
 - Test chunked prefill and state/attention lifecycle.
+- Validate pinned-host KV streaming as a distinct mode with page-miss/copy counters and host/PCIe accounting; do not silently fall back from mode 0.
 
 **Acceptance:** layer-by-layer intermediate parity, QSA block-ID parity, GDN state parity and correct final prompt logits on the A3B geometry.
 
