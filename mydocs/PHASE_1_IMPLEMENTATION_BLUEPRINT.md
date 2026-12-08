@@ -80,7 +80,7 @@ Implement in this order:
 1. Reuse existing ordinary-CTA / SM80+ paths when their exact layout and geometry cover A3B.
 2. Make the prompt GDN chunk kernel Ada-safe: replace/guard its SM90-only `fence.mbarrier_init.release.cluster` using a validated CTA-local mbarrier initialization/order sequence; separately route all decode and segmented recurrence callers to the split kernels. Verify state ordering and capture behavior.
 3. Route Qwen NVFP4 prefill to MMQ on SM89; block direct block-scaled FP4 selection.
-4. Split the W8A8 head's T<=8 DP4A GEMV into an Ada-compilable object; the current `prefill_i8` target contains a TMA GEMM and is explicitly Blackwell A-variant. Define the SM89 T>8 verifier-window fallback/defer boundary.
+4. Split the W8A8 head's T<=8 DP4A GEMV into an Ada-compilable object; the current `prefill_i8` target contains a TMA GEMM and is explicitly Blackwell A-variant. The ordinary T=1 serving caller is confirmed in `load/token_path.cpp:141-144` (`run_head` → `NativeHead::run`); define the separate SM89 T>8 verifier-window fallback/defer boundary.
 5. Use the A3B 2048×512 generic `native_expert_grouped` NVFP4 decode route (Q8_1 + DP4A); audit all writers of `DecMoe::vram` and guard any alternate `dec_moe_vram` mode against SM89.
 6. Replace Dense TC's SM90-only A3B entrypoints with an Ada-compatible dense-SK/INT8 route where it covers the exact shape; implement missing variants only where no existing path covers it.
 7. Keep A3B QSA on its regular 2048-wide `dense_proj` route (the `qsa_qproj_half` TMA gate is `N==2560`); separately track Flash-Next's 2560-wide path.
@@ -245,3 +245,14 @@ Vision/video, speculative drafting, 1M context and a dedicated FP4 acceleration 
 ## 8. Authorization boundary
 
 This document prepares implementation work but does not start it. No source, CMake, workflow, converter, model or runtime file should be changed until the repository owner explicitly authorizes Phase 1.
+
+
+### W8A8 ordinary-serving caller evidence
+
+The standard single-token A3B generation path is now traced in the pinned source baseline:
+
+- `src/models/qwen4exp/load/token_path.cpp:141-144`: the `run_head` lambda uses `native_head.run(ss.block.mixed, ...)` when a native head is loaded.
+- `src/models/qwen4exp/decode/native_head.cpp:187-195`: `NativeHead::run` quantizes one activation row and calls `w8a8_head(..., T=1, ...)` for `head_i8`.
+- `src/models/qwen4exp/decode/verify/record_head.cpp:89-92`: verifier path calls `w8a8_head(..., T, ...)` with the real window length. The current W8A8 dispatcher selects DP4A GEMV through T=8 and TMA GEMM above T=8.
+
+The ordinary serving callsite is therefore **CONFIRMED T=1**. The remaining implementation work is the SM89 object split and the independent verifier T>8 policy; no caller-trace gap remains for ordinary generation.
