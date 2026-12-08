@@ -506,6 +506,7 @@ Work items PH1-03 through PH1-09 and PH1-13 through PH1-16 may be developed in p
 
 **Acceptance:**
 - Every primary SM89 production CUDA TU compiles without unguarded cluster/DSM or TMA-only device instructions in its SM89 device object, including `hc_fused.cu` and its A3B include variant.
+- Existing guard inventory is preserved: Dense TC, decode MoE TMA, mid-chain TMA, GDN recurrence clusters, sampler clusters and QSA top-k clusters stay behind their current architecture checks.
 - Build/compile-command inventory explicitly shows the Blackwell cluster implementations remain compiled for their supported targets.
 - All callers of `gdn_gating_proj()` are classified, and any SM89-required call has a validated fallback.
 - Standard A3B HC FP8 execution cannot fall through to HC8 cluster code on SM89.
