@@ -382,13 +382,35 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 
 ### QSA-05 — A3B selection/attention disposition
 
-**Disposition:** do not add a new cluster/top-k or attention kernel to the initial A3B SM89 work list. Keep regular dense projection, TF32/BF16 score selection, non-cluster top-k fallback, and ordinary FP16/async-copy attention. The required acceptance work is:
+**Disposition:** do not add a new cluster/top-k or attention kernel to the initial A3B SM89 work list. Keep regular dense projection, TF32/BF16 score selection, non-cluster top-k fallback, and ordinary FP16/async-copy attention. Existing test coverage is useful but does not yet cover every A3B default entrypoint.
+
+### QSA-06 — Existing tests do not cover the prompt union entrypoint
+
+- tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp compares qsa_prompt_attn_batch() against the older per-query decode-batch and an FP64 host reference for synthetic FP16/INT8/Q4_0 pools. It does not call qsa_prompt_attn_union() or its BF16 variant.
+- The A3B prompt caller in src/models/qwen4exp/prefill/qsa.cpp attempts qsa_prompt_attn_union() before qsa_prompt_attn_gated() and the per-query batch fallback. The union path is therefore a real default candidate, not merely an unused helper.
+- tests/models/qwen4exp/kernels/qsa_topk_parity.cpp --selftest exercises qsa_block_topk() against the reference over short and long contexts (including contexts up to 524,288 cells), query counts 8 and 64, and checks batch-width consistency. Its separate --cluster-512k mode explicitly requires a successful cluster launch; that is a SM90+ test and must not be required on SM89.
+- tests/models/qwen4exp/kernels/qsa_scores_parity.cpp compares dispatched top-k with the reference under continuous, tied and all-equal scores at query widths 1, 3, 8 and 16. qsa_dec_attn_parity.cpp tests decode attention with Q4_0, NVFP4, INT8 and FP16 pools; kv_stream_parity.cpp tests resident-versus-pinned-host streaming for FP16, INT8 and Q4_0.
+
+**Required addition:** create an independent qsa_prompt_attn_union parity test for the A3B 16-query-head/2-KV-head/256-dimension shape. Test FP16 and INT8 KV, gated and ungated output, ordinary union tiles, oversized-union split-D fallback, and forced shared-memory-opt-in refusal. Compare against the per-query batch path and an FP64 host reference. Test the actual prefill/qsa.cpp dispatch decision on SM89, not only direct kernel calls.
+
+**Required acceptance work:**
 1. Prove runtime SM89 selects the non-cluster top-k path.
 2. Compare QSA block IDs, tie-breaking/order, and attention outputs against the same A3B reference.
 3. Validate QSA KV append, selected-block resolve, gather, attention and state lifecycle for FP16 and INT8 KV independently.
 4. Confirm no unexamined include/translation-unit dependency introduces a newer instruction into the selected route.
 
 This is a source-level compatibility assessment, not evidence of RTX 4090 model-level success.
+
+
+### QSA-06 — Existing tests do not cover the prompt union entrypoint
+
+- tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp compares qsa_prompt_attn_batch() against the older per-query decode-batch and an FP64 host reference for synthetic FP16/INT8/Q4_0 pools. It does not call qsa_prompt_attn_union() or its BF16 variant.
+- The A3B prompt caller in src/models/qwen4exp/prefill/qsa.cpp attempts qsa_prompt_attn_union() before qsa_prompt_attn_gated() and the per-query batch fallback. The union path is therefore a real default candidate, not merely an unused helper.
+- tests/models/qwen4exp/kernels/qsa_topk_parity.cpp --selftest exercises qsa_block_topk() against the reference over short and long contexts (including contexts up to 524,288 cells), query counts 8 and 64, and checks batch-width consistency. Its separate --cluster-512k mode explicitly requires a successful cluster launch; that is a SM90+ test and must not be required on SM89.
+- tests/models/qwen4exp/kernels/qsa_scores_parity.cpp compares dispatched top-k with the reference under continuous, tied and all-equal scores at query widths 1, 3, 8 and 16. qsa_dec_attn_parity.cpp tests decode attention with Q4_0, NVFP4, INT8 and FP16 pools; kv_stream_parity.cpp tests resident-versus-pinned-host streaming for FP16, INT8 and Q4_0.
+
+**Required addition:** create an independent qsa_prompt_attn_union parity test for the A3B 16-query-head/2-KV-head/256-dimension shape. Test FP16 and INT8 KV, gated and ungated output, ordinary union tiles, oversized-union split-D fallback, and forced shared-memory-opt-in refusal. Compare against the per-query batch path and an FP64 host reference. Test the actual prefill/qsa.cpp dispatch decision on SM89, not only direct kernel calls.
+
 
 ## 3.17 Shared GDN gating-projection kernel: compile risk versus A3B runtime dependency
 
