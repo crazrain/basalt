@@ -261,3 +261,13 @@ The ordinary serving callsite is therefore **CONFIRMED T=1**. The remaining impl
 ### W8A8 target boundary
 
 `src/prefill/i8_gemm.cu` currently contains both the SM89-capable DP4A `gemv_segmented` path and the Blackwell TMA GEMM path. Root CMake puts the whole TU in the A-variant `prefill_i8` target. The SM89 design therefore needs an Ada-compilable GEMV object/target and a separate target selection in `qwen4exp.cmake`; merely calling `gemv_segmented` for T≤8 is insufficient because the linked object is not built for SM89. Keep T>8 verification out of the Ada path until it has an explicit chunked DP4A implementation or a new Ada non-TMA GEMM.
+
+
+### A3B service profile and memory-plan dependency
+
+A3B's ordinary serve start needs a profile. The model metadata resolves to qwen4exp-40x256; data/profiles/qwen4exp-40x256.prof is tracked and tools/package_release.py packs the entire data/profiles tree. Preserve this file in the release archive and verify the installed runtime resolves it without a manual flag.
+
+Do not choose a hard-coded expert slot count from “24 GB VRAM / 96 GB RAM”. The current engine computes the VRAM cache from measured free bytes and reserve components, and computes the CPU resident complement from container-aware available/pinnable RAM, resident headroom and pin-tracking cost. Keep that policy for the first Ada implementation and add telemetry rather than replacing it with an estimate.
+
+For standard A3B IQ4_NL PLE, width 128 gives 72 bytes per row. A 1,048,576-row Direct cache is 72 MiB nominal payload; the entire table is GGUF row_count × 72. Measure Direct and RAM modes separately. See P0-08 section 4.2 and PH1-17.
+
