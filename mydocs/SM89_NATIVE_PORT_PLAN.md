@@ -213,7 +213,7 @@ The TMA path in `dec_moe_vram` is a separate alternate mode, not evidence that t
 
 ## 11. Document handoff and current status
 
-The Phase 1 work order is now captured in [the implementation blueprint](PHASE_1_IMPLEMENTATION_BLUEPRINT.md). Subsystem evidence is indexed in the README and detailed in P0-04 through P0-10.
+The Phase 1 overview is captured in [the implementation blueprint](PHASE_1_IMPLEMENTATION_BLUEPRINT.md); the canonical file/symbol-level tickets are in [PHASE_1_KERNEL_TASK_BREAKDOWN.md](PHASE_1_KERNEL_TASK_BREAKDOWN.md). Subsystem evidence is indexed in the README and detailed in P0-04 through P0-10.
 
 Current interpretation:
 
