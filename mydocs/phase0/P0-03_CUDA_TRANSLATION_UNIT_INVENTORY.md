@@ -1,6 +1,6 @@
 # P0-03 — CUDA Translation Unit and Device Header Inventory
 
-**Status:** IN_PROGRESS — inventory captured; symbol, caller, feature, and architecture classification remains  
+**Status:** COMPLETE — exhaustive tracked CUDA source inventory and ownership classification  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Repository tree:** recursive Git tree, `truncated=false`, 2,361 total entries / 2,196 blobs
 
