@@ -2,7 +2,7 @@
 
 **Status:** IN_PROGRESS — the Qwen4-35B-A3B pack contract and its principal NVFP4 routes are source-confirmed; the complete format-to-launcher matrix still needs call-site closure.  
 **Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
-**Scope:** Qwen4-35B-A3B (`qwen4exp`, `kA3b`) first. Flash-Next is a separate follow-up track. Detailed implementation units are in [PHASE_1_KERNEL_TASK_BREAKDOWN.md](../PHASE_1_KERNEL_TASK_BREAKDOWN.md), especially PH1-04, PH1-06, PH1-07, PH1-09 and PH1-13.
+**Scope:** Qwen4-35B-A3B (`qwen4exp`, `kA3b`) first. Flash-Next is a separate follow-up track. Detailed implementation units are in [PHASE_1_KERNEL_TASK_BREAKDOWN.md](../PHASE_1_KERNEL_TASK_BREAKDOWN.md), especially PH1-04, PH1-06, PH1-07, PH1-09, PH1-13, PH1-17 and PH1-18.
 
 ## 1. Decision summary
 
@@ -207,5 +207,5 @@ All source locators in this report refer to `03e897d4d5534075733607eddce2e04832d
 - **Status:** CONFIRMED source-level call path; SM89 execution/quality validation pending.
 - **Sources:** `include/basalt/models/qwen4exp/shape.hpp:17-29`; `src/models/qwen4exp/decode/layer.cpp:338-365`; `src/models/qwen4exp/decode/verify/record_layer.cpp:467-489`; `src/models/qwen4exp/kernels/shared_expert.cu:107-149,175-192,278-296`; `include/basalt/kernels/native_mmvq.hpp`.
 - **Observed geometry:** `Shape.ff` is explicitly documented as the routed and shared expert width; `kA3b` fixes `embd=2048` and `ff=512`. The shared-expert down operation is therefore a 512→2048 product.
-- **Observed decode path:** ordinary single-token `moe_shared()` calls `shared_expert()`; verifier calls `shared_expert_multi()` or `shared_expert_multi_rows()`. The shared-expert implementation quantizes the gate/up result to Q8_1 and uses `native_mmvq()` for the down matrix when the native format is available; it does not route this operation through Dense-SK.
+- **Observed decode path:** ordinary single-token `moe_shared()` calls `shared_expert()`; verifier calls `shared_expert_multi()` or `shared_expert_multi_rows()`. The input to gate/up is quantized to Q8_1 (with the other required native view where applicable); after SwiGLU, the intermediate is quantized to the down weight's Q8_1 contract and `native_mmvq()` executes the down matrix when its native format is available. This operation does not route through Dense-SK.
 - **Implication:** keep the shared-expert K=512 decode path separate from ordinary Dense-SK. Validate the exact per-layer native formats and Q8_1 MMVQ kernels on SM89; do not infer that Dense-SK must support K=512.
