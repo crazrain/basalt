@@ -121,8 +121,8 @@ The first implementation must preserve these invariants:
 
 - Trace the exact A3B conversion, loader and native-expert layout initialization from checkpoint section to `NativeExpertLayout`.
 - Trace all A3B prefill call sites and demonstrate that SM89 selects MMQ regardless of token count.
-- Trace the decode `kind` producer and prove that the SM89 primary runtime selects only non-TMA NVFP4-capable kernels.
-- Confirm `DM_PAIRS(40,40)` and the generated kernel bodies use only Ada-available instructions and resource requirements.
+- Audit all writers of `DecMoe::vram`; prove the A3B default remains `-1` and any alternate non-negative mode is capability-gated.
+- Confirm `DM_PAIRS(40,40)` / `native_expert_grouped` A3B 2048×512 instantiations compile for SM89 and use only Ada-available instructions/resources.
 - Trace CPU expert fallback invocation and confirm it can consume the same NVFP4 blob/tail.
 - Audit dense INT8, HC FP8, head INT8 and PLE IQ4_NL loaders and every A3B call site.
 - Add no source changes in this phase; record concrete implementation units in the Phase 1 blueprint.
