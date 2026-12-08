@@ -49,7 +49,7 @@ Tasks:
 - Add an SM89 primary selection without relying on `PEER_ADA`.
 - Keep `BASALT_CUDA_ARCH_A` scoped to Blackwell specialized `120a/121a` targets; do not synthesize an Ada “A” target.
 - Classify every CUDA target as common SM89/SM120/SM121, SM89-only, or Blackwell-specialized.
-- Guard or isolate unconditional `__cluster_dims__`/DSM definitions found in primary-inherited targets (`dense_ops.cu`, `hc8_gr.cu`) even when a model path does not dispatch to them.
+- Guard or isolate unconditional `__cluster_dims__`/DSM definitions (`dense_ops.cu`, `hc8_gr.cu`) and TMA/cluster-fence definitions (`hc_fused.cu`, `hc_fused_a3b.cu`) in primary-inherited targets even when a model path does not dispatch to them.
 - Preserve the current single-architecture policy unless a separately reviewed multi-architecture need exists.
 - Ensure generated code is present for every mandatory runtime path in the selected build.
 
