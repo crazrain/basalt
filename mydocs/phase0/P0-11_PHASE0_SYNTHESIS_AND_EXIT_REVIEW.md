@@ -15,7 +15,7 @@ The first usable target is deliberately narrow:
 - Standard Qwen4-A3B Basalt pack; retain native NVFP4 routed-expert storage and scale tails.
 - Prefill NVFP4 via MMQ (Q8_1 activations and INT8 Tensor Core).
 - Decode NVFP4 via the source-confirmed A3B generic grouped route (Q8_1 + DP4A) on the 2048×512 expert geometry.
-- A3B `head_i8` output head via an Ada-built DP4A GEMV for ordinary T=1 decode; the current Blackwell TMA GEMM path must be split from that target.
+- A3B `head_i8` output head via an Ada-built DP4A GEMV; trace the actual ordinary serving callsite and its T. `NativeHead::run()` is fixed T=1, whereas verifier `WindowRecorder::head()` passes actual window T; T>8 must be chunked or rejected/deferred on SM89.
 - PLE IQ4_NL via the traced host row-gather/FP32 staging/async-H2D path, and Q8_0 embeddings via mapped-host row lookup with reported VRAM hot rows or fallback.
 - FP16 KV correctness baseline, then INT8 KV. Treat QSA mode 0 (fully resident) and mode 1 (pinned-host streaming) as separate configurations; no claim that the 1M K/V floor fits the RTX 4090.
 - Bounded expert VRAM residency with explicit CPU-tier reporting; PLE storage mode measured separately.
