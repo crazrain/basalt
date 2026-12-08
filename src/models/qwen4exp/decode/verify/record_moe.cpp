@@ -109,6 +109,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
             cudaEventRecord(v_.lz_join_, v_.lz_s_);
             lz_open = true;
         }
+        stamp(l, 25);   // the probe: the host reached the experts' launch
         if (glue_on) {
             DmGlueArgs ga;
             ga.ids = v_.ids_; ga.ptab = v_.dm_->ptab0 + l * g.n_expert;
@@ -130,6 +131,7 @@ bool Verifier::WindowRecorder::post(int64_t l) {
             native_expert_grouped(L, P->ptr, P->start, P->counts, P->dst, P->tok, cap, cap,
                                   gx, v_.hit_scratch_, parts_out, cs);
         }
+        stamp(l, 26);   // the probe: the launch returned
         stamp(l, 20);
         stamp(l, 21);
         stamp(l, 22);

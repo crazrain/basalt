@@ -12,6 +12,9 @@ void dm_vram_launch(F kernel, int blocks, void* stream, const DmPlan* plan, cons
     cfg.gridDim = dim3((unsigned) blocks);
     cfg.blockDim = dim3(kDmThreads);
     cfg.stream = (cudaStream_t) stream;
+    // cooperative: the grid is resident at once (the down items wait on other blocks' gate/up items). The attribute
+    // is safe here because this launch only runs where the device covers the VRAM share (sm_90+); below it the
+    // glue or grouped path takes the layer.
     cudaLaunchAttribute at[1];
     at[0].id = cudaLaunchAttributeCooperative;
     at[0].val.cooperative = 1;
@@ -50,6 +53,7 @@ int dm_vram_pair_launch(const NativeExpertLayout& L, bool tma, const DmPlan* pla
 #undef DM_V
         default: break;
     }
+    basalt::log::info("basalt", "dec_moe_vram: %s share, %d blocks", tma ? "tma" : "vram", blocks);
     return blocks;
 }
 

@@ -160,6 +160,10 @@ std::string Verifier::dm_note() const {
              (probe[1] ? "; spin word " + std::to_string(probe[0]) + " of " + std::to_string(probe[1]) + " in block " +
                           std::to_string(probe[2])
                        : "");
+    const uint32_t obs0 = rd(d->h_w + 60), obs1 = rd(d->h_w + 61), obs2 = rd(d->h_w + 62);
+    if (obs0 != 0 || obs1 != 0 || obs2 != 0)
+        s += "; pool waits: row " + std::to_string(obs0) + ", seen " + std::to_string(obs1) + ", done " +
+             std::to_string(obs2);
     return s;
 }
 

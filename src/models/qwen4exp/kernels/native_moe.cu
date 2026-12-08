@@ -204,13 +204,25 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
         if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) {
             if (cpu && cpu_done != nullptr) {
                 st_release_gpu(cpu_seen, ring | 0x80000000u);   // waiting for the pool
-                while (ld_cv(cpu_done) < ring) __nanosleep(64);
+                unsigned spins3 = 0;
+                while (ld_cv(cpu_done) < ring) {
+                    __nanosleep(64);
+                    if (++spins3 == 30000u && tag_done != nullptr)   // ~a second: record what the word held, then leave
+                        *(volatile unsigned*) (tag_done + 46) = ld_cv(cpu_done);
+                    if (spins3 > 60000u) break;
+                }
                 __threadfence_system();
             }
             st_release_gpu(cpu_seen, pmark ? ring | 0x40000000u : ring);   // (pmark: waiting for the peers' rows)
         }
-        if (cpu)
-            while (ld_cv(cpu_seen) != ring) __nanosleep(32);
+        if (cpu) {
+            unsigned spins2 = 0;
+            while (ld_cv(cpu_seen) != ring) {
+                __nanosleep(32);
+                if (++spins2 == 30000u && tag_done != nullptr) *(volatile unsigned*) (tag_done + 45) = ld_cv(cpu_seen);
+                if (spins2 > 60000u) break;
+            }
+        }
     }
     // every other mapped row's load is issued before the first one is used
 #pragma unroll
@@ -239,6 +251,10 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
                 if (rel) break;
                 if ((++spins & 63u) == 0u && ld_cv(tag_done) >= ring) { __threadfence_system(); rel = true; }
                 v[j] = __ldcv(src);
+                if (spins == 30000u) {   // ~a second: leave with the row as it is and record what it held
+                    rel = true;
+                    if (tag_done != nullptr) *(volatile unsigned*) (tag_done + 44) = __float_as_uint(v[j].x);
+                }
             }
             if (spins > 0) {
 #pragma unroll

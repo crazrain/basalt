@@ -491,16 +491,39 @@ __global__ void __launch_bounds__(256) swiglu_q8_1_entries_pdl_kernel(const floa
 
 template<typename... KArgs, typename... Args>
 void launch_dependent_smem(void (*kernel)(KArgs...), dim3 grid, size_t smem, cudaStream_t s, Args... args) {
-    cudaLaunchAttribute at[1];
-    at[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
-    at[0].val.programmaticStreamSerializationAllowed = 1;
     cudaLaunchConfig_t cfg{};
     cfg.gridDim = grid;
     cfg.blockDim = dim3(256);
     cfg.dynamicSmemBytes = smem;
     cfg.stream = s;
-    cfg.attrs = at;
-    cfg.numAttrs = 1;
+    // The programmatic-serialization attribute stalls the launch below sm_90: the dependent kernel's griddepcontrol
+    // never triggers there, so attach the attribute only where the kernel's binary carries it.
+    static std::map<const void*, int> known;
+    static std::mutex mu;
+    int ok = 0;
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        const auto it = known.find((const void*) kernel);
+        ok = it != known.end() ? it->second : -1;
+    }
+    if (ok < 0) {
+        int major = 0;
+        cudaFuncAttributes fa{};
+        const bool good = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0) == cudaSuccess &&
+                          major >= 9 && cudaFuncGetAttributes(&fa, (const void*) kernel) == cudaSuccess &&
+                          fa.ptxVersion >= 90 && fa.binaryVersion >= 90;
+        cudaGetLastError();
+        ok = good;
+        std::lock_guard<std::mutex> lock(mu);
+        known[(const void*) kernel] = ok;
+    }
+    if (ok) {
+        cudaLaunchAttribute at[1];
+        at[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
+        at[0].val.programmaticStreamSerializationAllowed = 1;
+        cfg.attrs = at;
+        cfg.numAttrs = 1;
+    }
     (void) cudaLaunchKernelEx(&cfg, kernel, args...);   // an error stays for the caller's check
 }
 
