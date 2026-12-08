@@ -150,6 +150,13 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 
 Phase 0 is **not complete** until every remaining mandatory item is either evidenced or explicitly accepted as a known limitation in the exit review. The current Phase 1 blueprint is a detailed handoff draft, not a substitute for these exit conditions.
 
+### Additional A3B service-readiness facts
+
+- The first A3B serve profile is present in the repository as data/profiles/qwen4exp-40x256.prof. profile_key() builds the name from GGUF architecture/block/expert metadata; tools/package_release.py packages all of data/profiles. Keep a release-archive presence test because server startup refuses a missing profile.
+- A3B loader source confirms `load/vision.cpp` maps `--ple-io`, `ple_row_cache` (1,048,576 rows) and `ple_inflight` (256) into `PleIoOptions`, uses 40 ms / 60 s SSD keepalive in Direct mode, and sets lock=true for RAM. Standard A3B IQ4_NL rows are 72 bytes; the 72 MiB nominal row-cache payload is not the whole PLE table.
+- Automatic GPU expert-cache capacity is computed from measured free VRAM less prompt, window, graph, draft and lazy-kernel reserve; automatic RAM capacity uses container-aware available/pinnable memory after resident headroom and pin-tracking reserve. There is no evidence that the full physical 96 GB is available to the expert tier.
+- These facts are included in P0-08 and PH1-17; they improve first-run reproducibility but do not make the runtime capacity claim without an actual RTX 4090 serving run.
+
 ## 7. Evidence quality and limitations
 
 - Source observations in this package are pinned to `03e897d4d5534075733607eddce2e04832d4c213`. The compile-time guard counterexamples and unguarded HC fused/TMA candidate are recorded in P0-04 sections 3.17–3.18.
@@ -163,12 +170,3 @@ Phase 0 is **not complete** until every remaining mandatory item is either evide
 No C/C++/CUDA source, CMake, CI workflow, packaging, model artifact or runtime setting was changed. No configure, build, test, benchmark, sanitizer or inference command was run during this investigation.
 
 Phase 1 implementation remains **NOT AUTHORIZED** until this document is closed with an explicit Phase 0 recommendation and the repository owner authorizes the next phase.
-
-
-### Additional A3B service-readiness facts
-
-- The first A3B serve profile is present in the repository as data/profiles/qwen4exp-40x256.prof. profile_key() builds the name from GGUF architecture/block/expert metadata; tools/package_release.py packages all of data/profiles. Keep a release-archive presence test because server startup refuses a missing profile.
-- A3B loader source confirms `load/vision.cpp` maps `--ple-io`, `ple_row_cache` (1,048,576 rows) and `ple_inflight` (256) into `PleIoOptions`, uses 40 ms / 60 s SSD keepalive in Direct mode, and sets lock=true for RAM. Standard A3B IQ4_NL rows are 72 bytes; the 72 MiB nominal row-cache payload is not the whole PLE table.
-- Automatic GPU expert-cache capacity is computed from measured free VRAM less prompt, window, graph, draft and lazy-kernel reserve; automatic RAM capacity uses container-aware available/pinnable memory after resident headroom and pin-tracking reserve. There is no evidence that the full physical 96 GB is available to the expert tier.
-- These facts are included in P0-08 and PH1-17; they improve first-run reproducibility but do not make the runtime capacity claim without an actual RTX 4090 serving run.
-
