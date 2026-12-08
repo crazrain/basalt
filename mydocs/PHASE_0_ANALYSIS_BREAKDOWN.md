@@ -208,13 +208,15 @@ Exit condition: every cross-tier movement has a documented producer, consumer, s
 **Purpose:** Connect actual model requirements to the source inventory.
 
 Priority models and dispositions:
-- **Primary:** Qwen3.8-Flash-Next on the current `qwen4exp` architecture path.
+- **Required baseline track:** Qwen3.8-Flash-Next on Basalt's internal `qwen4exp` path, shape `kFlash`.
+- **Required newest-model track:** Qwen4-35B-A3B on the same internal `qwen4exp` path, but as a distinct checkpoint and shape `kA3b`. Its Qwen4 protocol, A3B-specific kernels, pack formats and multimodal components require independent mapping.
+- **Separate review:** the compiled `kMoe` geometry and any other Qwen4 checkpoints; a shape row alone does not select a model for acceptance.
 - **Excluded from first-port target:** GLM-5.3-Flash and DeepSeek-V4.1 (confirmed).
 - **Deferred, not rejected:** ERNIE-5.5, Hy4-flash and Gemma 4.
 - **Undecided:** Inkling 2; do not record it as excluded.
-- **Not implicitly included:** Qwen3.8-27B, Qwen4-35B-A3B and other Qwen architectures/checkpoints until their exact architecture/configuration mapping is established.
+- **Not implicitly included:** Qwen3.8-27B and other Qwen architectures/checkpoints until their exact model, raw architecture, Basalt pack architecture, shape and loader/kernel contracts are established.
 
-For the primary target, separate mandatory language-model execution from optional MTP/speculative decoding and separately scoped vision/multimodal components. Keep PLE in scope wherever required by the checkpoint.
+For both required Qwen tracks, separate mandatory language-model execution from optional MTP/DFlash2 drafting and separately scoped vision/video components. Keep PLE in scope wherever required by the checkpoint. Never infer one track's SM89 compatibility from the other merely because both packs use Basalt's internal `qwen4exp` architecture ID.
 
 For each model, inspect repository adapters/configuration and record:
 - Architecture and layer structure.
