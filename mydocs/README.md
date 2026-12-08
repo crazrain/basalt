@@ -12,12 +12,15 @@ This directory contains the planning and source-analysis documents for adding na
 
 ## First-port model scope
 
-- Primary acceptance target: **Qwen3.8-Flash-Next on the `qwen4exp` architecture path**.
-- Confirmed excluded from the first-port target: GLM-5.3-Flash and DeepSeek-V4.1.
-- Deferred, not rejected: ERNIE-5.5, Hy4-flash and Gemma 4.
-- Undecided: Inkling 2.
-- Initial modality: language/text inference; vision and multimodal input are separate scope.
-- PLE remains in scope wherever required by the checkpoint. MTP/speculative decoding is optional only if the checkpoint/runtime contract permits ordinary decoding without it.
+- Shared internal execution family: `qwen4exp`; this is a Basalt architecture ID, not a model name.
+- Required model tracks: **Qwen3.8-Flash-Next** (`kFlash`, earlier architecture-preview baseline) and **Qwen4-35B-A3B** (`kA3b`, newest Qwen4 integration).
+- Both tracks require separate checkpoint, shape, format, tokenizer, memory and correctness evidence. Sharing `qwen4exp` does not make them interchangeable.
+- Qwen4-35B-A3B was released on 2026-12-04; Basalt 0.7.0 records it joining on 2026-12-05 and 0.7.1 fixes on 2026-12-06.
+- `kMoe` is another compiled shape, not automatic inclusion of another checkpoint.
+- Confirmed excluded: GLM-5.3-Flash and DeepSeek-V4.1. Deferred: ERNIE-5.5, Hy4-flash and Gemma 4. Undecided: Inkling 2.
+- Initial modality gate: language/text inference; vision and video are separate capability gates.
+- PLE remains required wherever the checkpoint uses it. MTP/DFlash2 is an acceleration gate only where ordinary decoding is valid.
+- Details and evidence: [plan](SM89_NATIVE_PORT_PLAN.md), [Qwen4/Flash-Next distinction in P0-04](phase0/P0-04_BLACKWELL_FEATURE_DEPENDENCIES.md).
 
 ## Documents
 
