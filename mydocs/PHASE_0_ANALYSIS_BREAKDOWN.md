@@ -18,10 +18,10 @@
 
 The first SM89 target is the shared Basalt `qwen4exp` execution family, but **Qwen3.8-Flash-Next and Qwen4-35B-A3B are distinct supported-model tracks**. The internal architecture ID does not collapse their model identity, shape, tokenizer, quantization or feature contracts.
 
-- **Track A — Qwen3.8-Flash-Next:** earlier Qwen4-Exp architecture preview (official release 2026-08-26); Basalt shape `kFlash`; required baseline track.
-- **Track B — Qwen4-35B-A3B:** newest Qwen4 model integration (official release 2026-12-04; Basalt 0.7.0 model addition dated 2026-12-05); Basalt shape `kA3b`; required newest-model track. Its Qwen4 tokenizer/chat encoder, model-specific A3B kernels and multimodal paths require separate inspection.
+- **Priority 1 — Qwen4-35B-A3B:** newest Qwen4 model integration (official release 2026-12-04; Basalt 0.7.0 model addition dated 2026-12-05); Basalt shape `kA3b`. Its Qwen4 tokenizer/chat encoder, A3B-specific kernels, pack formats and multimodal paths require first-priority inspection and independent acceptance.
+- **Priority 2 — Qwen3.8-Flash-Next:** earlier Qwen4-Exp architecture preview (official release 2026-08-26); Basalt shape `kFlash`. It is a comparison/regression track, not a prerequisite for starting A3B.
 - Current Basalt also compiles a `kMoe` geometry. Do not infer a named Qwen4-MoE checkpoint is included until the exact model and pack mapping is established.
-- Use Flash-Next as the earlier shared-engine baseline, but do not transfer its SM89 compatibility result to Qwen4-35B-A3B. Each track must pass its own shape-specific acceptance.
+- Both required tracks must pass their own shape-specific acceptance; Flash-Next evidence cannot be transferred to A3B.
 - GLM-5.3-Flash and DeepSeek-V4.1 are **confirmed excluded** from first-port implementation.
 - ERNIE-5.5, Hy4-flash and Gemma 4 are deferred, not rejected.
 - Inkling 2 remains undecided; its Cluster attention finding is not an exclusion decision.
@@ -207,9 +207,9 @@ Exit condition: every cross-tier movement has a documented producer, consumer, s
 ### P0-09 — Model-to-kernel compatibility matrix
 **Purpose:** Connect actual model requirements to the source inventory.
 
-Priority models and dispositions:
-- **Required baseline track:** Qwen3.8-Flash-Next on Basalt's internal `qwen4exp` path, shape `kFlash`.
-- **Required newest-model track:** Qwen4-35B-A3B on the same internal `qwen4exp` path, but as a distinct checkpoint and shape `kA3b`. Its Qwen4 protocol, A3B-specific kernels, pack formats and multimodal components require independent mapping.
+Priority models and dispositions (in implementation order):
+- **P1 / first:** Qwen4-35B-A3B on Basalt's internal `qwen4exp` path, shape `kA3b`. Its Qwen4 protocol, A3B-specific kernels, pack formats and multimodal components require independent mapping.
+- **P2 / second:** Qwen3.8-Flash-Next on the same internal `qwen4exp` path, shape `kFlash`. Use it as the shared-engine comparison/regression model; it must not delay A3B investigation.
 - **Separate review:** the compiled `kMoe` geometry and any other Qwen4 checkpoints; a shape row alone does not select a model for acceptance.
 - **Excluded from first-port target:** GLM-5.3-Flash and DeepSeek-V4.1 (confirmed).
 - **Deferred, not rejected:** ERNIE-5.5, Hy4-flash and Gemma 4.
