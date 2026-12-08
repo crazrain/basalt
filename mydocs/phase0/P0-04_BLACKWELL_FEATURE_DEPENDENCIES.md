@@ -399,8 +399,29 @@ This is a source-level compatibility assessment, not evidence of RTX 4090 model-
 
 ## 3.18 NVIDIA architecture and PTX confirmation for HC FP8
 
-- [Transformer Engine datatype and hardware support matrix](https://docs.nvidia.com/deeplearning/transformer-engine/support_matrix.html) classifies compute capability 8.9 as supporting per-tensor FP8 but not FP8 block scaling, MXFP8 or native NVFP4 recipe.
-- [NVIDIA PTX ISA 9.2](https://docs.nvidia.com/cuda/archive/13.2.0/parallel-thread-execution/index.html), section 9.7 warp-level MMA: E4M3/E5M2 alternate-type MMA requires SM89; the standard no-block-scale example is `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e5m2.f32`. The same target notes require SM120a for `.kind`, `.block_scale` and `.scale_vec_size` qualifiers. The K32 FP16-accumulator variant has an additional SM120 requirement; use FP32 accumulation for the initial Ada K32 candidate.
-- [NVIDIA CUDA compute-capability guide](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html) lists no TMA, Thread Block Clusters or DSM at SM89 and 99 KiB maximum opt-in shared memory per block.
+- [Transformer Engine datatype and hardware support matrix](https://docs.nvidia.com/deeplearning/transformer-engine/support_matrix.html) classifies compute capability 8.9 as supporting per-tensor FP8 but not FP8 block scaling, MXFP8 or the native NVFP4 recipe. This is a library recipe matrix; it does not mean an NVFP4 file cannot be run using another arithmetic path.
+- [NVIDIA PTX ISA 9.5](https://docs.nvidia.com/cuda/parallel-thread-execution/), section 9.7 warp-level MMA: E4M3/E5M2 alternate-type MMA requires SM89. The standard no-block-scale form `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32` is in the SM89-supported FP8 MMA family. The `.kind`, `.block_scale` and `.scale_vec_size` qualifiers are architecture-gated to Blackwell-class targets; the K32 FP16-accumulator variant has an additional SM120 requirement, so the initial Ada candidate must retain FP32 accumulation.
+- [NVIDIA Ada GPU Architecture Tuning Guide](https://docs.nvidia.com/cuda/ada-tuning-guide/) specifies 99 KiB maximum shared memory per thread block at CC 8.9.
 
 **Implementation interpretation:** Basalt's HC FP8 kernel multiplies E4M3 codes after applying activation segment and weight row scales outside the MMA. The block-scale arguments in the present helper are unit scale values used to preserve the raw dot; they are not the pack's actual row/segment scales. An Ada helper can therefore keep the same E4M3 inputs, FP32 accumulator and external scale application while removing `.kind`/`.block_scale` operands. This is a source-backed implementation candidate, not yet a compiled or measured result.
+
+## 3.19 A3B prompt GDN chunk kernel: CTA barrier initialized with an SM90-only fence scope
+
+- **Status:** CONFIRMED mandatory SM89 source incompatibility candidate; exact replacement must preserve barrier-initialization ordering.
+- **A3B caller:** \`src/models/qwen4exp/prefill/gdn.cpp:35-52\` calls \`gdn_gates()\` and then \`gdn_recurrence_bf16()\` for every GDN prompt chunk. This is a separate prompt implementation from decode's \`gdn_window.cu\`.
+- **Kernel:** \`src/kernels/cuda/gdn_prompt.cu:470-498\` defines \`gdn_chunk_kernel\`. It has ordinary CTA launch geometry, per-CTA shared \`ChunkShared\` storage and per-CTA \`mbarrier.init.shared::cta\` objects (\`full[]\`, \`empty[]\`). After initialization, the code executes \`fence.mbarrier_init.release.cluster\` and then \`__syncthreads()\`.
+- **PTX constraint:** in PTX ISA 9.5, \`.op_restrict\` requires SM90 or higher, and the \`.cluster\` scope qualifier requires SM90 or higher. Thus \`fence.mbarrier_init.release.cluster\` cannot be treated as an Ada-compatible CTA-only barrier operation merely because the mbarrier objects themselves use \`.shared::cta\`. By contrast, \`mbarrier.init.shared::cta\`, \`mbarrier.try_wait.parity.shared::cta\`, \`mbarrier.arrive.shared::cta\` and \`cp.async\` are Ada-capable instruction families.
+- **Implication:** the current standard A3B prompt GDN TU contains an SM90-only instruction qualifier on a mandatory path. The \`gdn_prompt.cu\` file must not simply be added to SM89 code generation unchanged.
+- **Candidate Ada treatment:** examine whether the cluster-scope mbarrier-init fence is unnecessary or can be replaced by the documented CTA-local init/synchronization sequence. PTX's CTA-local mbarrier examples initialize a \`.shared::cta\` barrier and synchronize the CTA before use. Do not perform a blind string substitution: confirm the memory-ordering contract for the producer/consumer pipeline, then validate against the original kernel.
+- **Required validation:** compile the exact production TU for SM89, run the prompt GDN parity path over full and partial 16-token chunks, verify the post-chunk recurrent state and convolution history, and run synccheck/racecheck. Preserve the Blackwell fence/path on SM120/SM121 if its scope is required there.
+
+Primary source locators:
+- \`include/basalt/kernels/gdn_prompt.hpp:3-5,14-39\`
+- \`src/kernels/cuda/gdn_prompt.cu:289-306,470-498,677-684,686-755\`
+- \`src/models/qwen4exp/prefill/gdn.cpp:35-52\`
+
+Official ISA reference:
+- [PTX ISA 9.5, fence target ISA notes](https://docs.nvidia.com/cuda/parallel-thread-execution/) states that \`.op_restrict\` and \`.cluster\` scope require SM90+; see the \`fence\` instruction target notes.
+- [PTX ISA 9.5, mbarrier.init](https://docs.nvidia.com/cuda/parallel-thread-execution/) lists \`mbarrier.init.shared::cta\` as requiring SM80+.
+
+This is a separate P0 issue from decode's \`rec_kernel\`/split dispatch. A working decode recurrence path does not close prefill GDN.
