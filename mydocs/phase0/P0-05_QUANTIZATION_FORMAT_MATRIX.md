@@ -145,6 +145,20 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - The first one-slot, no-MTP/DFlash2 text-serving acceptance must trace the actual ordinary head callsite and route its real T through the Ada DP4A object; `NativeHead::run()` is a fixed-T=1 candidate wrapper, not yet proven to be the active serving callsite. This does not close multi-token verification. Verifier windows `T<=8` are DP4A candidates; `T>8` must be rejected/deferred or receive a chunked-DP4A/non-TMA GEMM fallback before that verifier mode is enabled on SM89.
 - **Required proof:** build and link an Ada-only DP4A head object; trace the actual ordinary serving head caller, verify `NativeHead::run()` fixed `T=1` and verifier `T=1,2,5,8` dispatch/parity; assert verifier `T=9` is rejected or chunked and no SM89 caller can enter the TMA GEMM. Keep the 120a/121a TMA path unchanged.
 
+### F05-12 — Standard A3B prompt dense INT8 requires a separate Ada target
+
+- **Status:** CONFIRMED from pack metadata, prompt call graph and build target.
+- **Sources:** `docs/model-file/qwen4-35b-a3b.md:1-48`; `src/models/qwen4exp/prefill/projection.cpp:31-63`; `src/models/qwen4exp/prefill/gemm.cu:528-543`; `src/prefill/i8_gemm.cu:108-121,185-197,315-332,651-689`; root `CMakeLists.txt:2518-2523`.
+- **Observed:** standard A3B prompt dense projections use an INT8 plane and `Gemm::i8_multi`; T<=8 chooses DP4A GEMV, while T>8 selects TMA GEMM. The entire object belongs to the Blackwell A-variant target.
+- **Implication:** add a separately built Ada short-window DP4A implementation and a no-TMA long-prompt strategy. Keep prompt/decode INT8 requirements separate; Dense-SK is not a universal prompt replacement.
+
+### F05-13 — Standard A3B prompt HC FP8 retains read/up candidates but needs an Ada down GEMM
+
+- **Status:** CONFIRMED from the A3B prefill call path.
+- **Sources:** `src/models/qwen4exp/prefill/layer.cpp:48-125`; `src/models/qwen4exp/prefill/kernels_body.inc:402-424,1069-1094`; `src/kernels/cuda/fp8_gemm.cu:110-178`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`.
+- **Observed:** `hc_read_f8` and `gr_up_mix_f8` use ordinary CTA/per-tensor E4M3 candidates. The down product enters `fp8_a8_gemm_f32` and its A-variant TMA/block-scaled library.
+- **Implication:** preserve read/up source candidates; introduce the missing Ada down product independently from the decode `hc_fp8_mix_read` replacement.
+
 ## 4. Initial format compatibility matrix
 
 | Format | Present in A3B pack | Existing source path | SM89 disposition | First-port requirement |
@@ -175,7 +189,8 @@ The first implementation must preserve these invariants:
 ## 6. Required follow-up before P0-05 can close
 
 - Trace the exact A3B conversion, loader and native-expert layout initialization from checkpoint section to `NativeExpertLayout`.
-- Trace all A3B prefill call sites and demonstrate that SM89 selects MMQ regardless of token count.
+- Trace all A3B prefill call sites and demonstrate that SM89 selects NVFP4 MMQ regardless of token count; separately ensure all `dense_i8` prompt projections use the PH1-18 Ada path rather than TMA.
+- Preserve the prompt HC FP8 `hc_read_f8` / `gr_up_mix_f8` candidates and supply a non-TMA Ada down product; validate prompt HC independently of decode HC.
 - Audit all writers of `DecMoe::vram`; prove the A3B default remains `-1` and any alternate non-negative mode is capability-gated.
 - Confirm `DM_PAIRS(40,40)` / `native_expert_grouped` A3B 2048×512 instantiations compile for SM89 and use only Ada-available instructions/resources.
 - Trace CPU expert fallback invocation and confirm it can consume the same NVFP4 blob/tail.
@@ -186,18 +201,3 @@ The first implementation must preserve these invariants:
 ## 7. Evidence boundary
 
 All source locators in this report refer to `03e897d4d5534075733607eddce2e04832d4c213`. Model documentation and source establish stored formats and candidate paths, not successful SM89 execution. No C/C++/CUDA source, CMake, workflow, model artifact or runtime setting was changed. No configure, build, test, benchmark, sanitizer or inference command was run.
-
-
-### F05-12 — Standard A3B prompt dense INT8 requires a separate Ada target
-
-- **Status:** CONFIRMED from pack metadata, prompt call graph and build target.
-- **Sources:** `docs/model-file/qwen4-35b-a3b.md:1-48`; `src/models/qwen4exp/prefill/projection.cpp:31-63`; `src/models/qwen4exp/prefill/gemm.cu:528-543`; `src/prefill/i8_gemm.cu:108-121,185-197,315-332,651-689`; root `CMakeLists.txt:2518-2523`.
-- **Observed:** standard A3B prompt dense projections use an INT8 plane and `Gemm::i8_multi`; T<=8 chooses DP4A GEMV, while T>8 selects TMA GEMM. The entire object belongs to the Blackwell A-variant target.
-- **Implication:** add a separately built Ada short-window DP4A implementation and a no-TMA long-prompt strategy. Keep prompt/decode INT8 requirements separate; Dense-SK is not a universal prompt replacement.
-
-### F05-13 — Standard A3B prompt HC FP8 retains read/up candidates but needs an Ada down GEMM
-
-- **Status:** CONFIRMED from the A3B prefill call path.
-- **Sources:** `src/models/qwen4exp/prefill/layer.cpp:48-125`; `src/models/qwen4exp/prefill/kernels_body.inc:402-424,1069-1094`; `src/kernels/cuda/fp8_gemm.cu:110-178`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`.
-- **Observed:** `hc_read_f8` and `gr_up_mix_f8` use ordinary CTA/per-tensor E4M3 candidates. The down product enters `fp8_a8_gemm_f32` and its A-variant TMA/block-scaled library.
-- **Implication:** preserve read/up source candidates; introduce the missing Ada down product independently from the decode `hc_fp8_mix_read` replacement.
