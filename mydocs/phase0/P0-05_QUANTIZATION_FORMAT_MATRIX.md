@@ -205,7 +205,7 @@ All source locators in this report refer to `03e897d4d5534075733607eddce2e04832d
 ### F05-14 — A3B shared-expert decode K=512 is a separate native-MMVQ path
 
 - **Status:** CONFIRMED source-level call path; SM89 execution/quality validation pending.
-- **Sources:** `tools/convert/qwen4moe_spec.py:22,25`; `src/models/qwen4exp/decode/layer.cpp:338-365`; `src/models/qwen4exp/decode/verify/record_layer.cpp:467-489`; `src/models/qwen4exp/kernels/shared_expert.cu:107-149,175-192,278-296`; `include/basalt/kernels/native_mmvq.hpp`.
-- **Observed geometry:** A3B uses hidden width 2048 and shared-expert intermediate width 512. The shared-expert down operation is therefore a 512→2048 product.
+- **Sources:** `include/basalt/models/qwen4exp/shape.hpp:17-29`; `src/models/qwen4exp/decode/layer.cpp:338-365`; `src/models/qwen4exp/decode/verify/record_layer.cpp:467-489`; `src/models/qwen4exp/kernels/shared_expert.cu:107-149,175-192,278-296`; `include/basalt/kernels/native_mmvq.hpp`.
+- **Observed geometry:** `Shape.ff` is explicitly documented as the routed and shared expert width; `kA3b` fixes `embd=2048` and `ff=512`. The shared-expert down operation is therefore a 512→2048 product.
 - **Observed decode path:** ordinary single-token `moe_shared()` calls `shared_expert()`; verifier calls `shared_expert_multi()` or `shared_expert_multi_rows()`. The shared-expert implementation quantizes the gate/up result to Q8_1 and uses `native_mmvq()` for the down matrix when the native format is available; it does not route this operation through Dense-SK.
 - **Implication:** keep the shared-expert K=512 decode path separate from ordinary Dense-SK. Validate the exact per-layer native formats and Q8_1 MMVQ kernels on SM89; do not infer that Dense-SK must support K=512.
