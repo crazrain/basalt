@@ -190,13 +190,13 @@ bool Verifier::run_slot_segs(const int* rows, const int* lens, int S, const int3
                     const bool drained = release_gpu_waits(5000);
                     err = "verify batch: layer " + std::to_string(l) + " never rang (" +
                           (q == cudaSuccess ? std::string("graph finished") : std::string(cudaGetErrorString(q))) + ")" +
-                          released_note(drained) + peer_released();
+                          stamp_note(l) + released_note(drained) + peer_released();
                     return false;
                 }
             }
             if (now - a > std::chrono::seconds(20)) {
-                err = "verify batch: timed out at layer " + std::to_string(l) + released_note(release_gpu_waits(5000)) +
-                      peer_released();
+                err = "verify batch: timed out at layer " + std::to_string(l) + stamp_note(l) +
+                      released_note(release_gpu_waits(5000)) + peer_released();
                 return false;
             }
         }

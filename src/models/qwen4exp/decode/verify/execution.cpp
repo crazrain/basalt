@@ -292,7 +292,7 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
                     const bool drained = release_gpu_waits(5000);
                     err = "verify: layer " + std::to_string(l) + " never rang (" +
                           (q == cudaSuccess ? std::string("graph finished") : std::string(cudaGetErrorString(q))) + ")" +
-                          released_note(drained) + peer_released();
+                          stamp_note(l) + released_note(drained) + peer_released();
                     return -1;
                 }
             }
@@ -300,7 +300,7 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
                 // the caller ends the engine; no spin kernel may outlive it
                 const std::string words = dm_note();   // read before the release overwrites them
                 const bool drained = release_gpu_waits(5000);
-                err = "verify: timed out at layer " + std::to_string(l) + words + released_note(drained) + peer_released();
+                err = "verify: timed out at layer " + std::to_string(l) + words + stamp_note(l) + released_note(drained) + peer_released();
                 return -1;
             }
             return 0;

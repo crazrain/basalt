@@ -150,6 +150,8 @@ public:
     /// card the ring it was rung for, the ring it finished and whether its kernel still runs.  Empty without the
     /// device plan.
     std::string dm_note() const;
+    /// the stuck layer's GPU stage stamps: which station the graph reached before it stopped, for the timeout reports
+    std::string stamp_note(int l) const;
 
     /// raise every flag the window's spin kernels wait on past any ring (UINT32_MAX), so a window the GPU cannot finish
     /// drains instead of staying resident, then wait up to `timeout_ms` for its streams.  For the paths that give up on

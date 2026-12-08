@@ -11,7 +11,7 @@
 namespace basalt::kernels {
 
 /// who timed out (the code's bits 56..62)
-constexpr unsigned kWaitMidChain = 1, kWaitCommitFinisher = 2, kWaitHostRelease = 3;
+constexpr unsigned kWaitMidChain = 1, kWaitCommitFinisher = 2, kWaitHostRelease = 3, kWaitHcFused = 4;
 /// a bounded wait reads the word only once it has waited this long
 constexpr unsigned long long kWaitPollNs = 1000000ull;
 
@@ -45,10 +45,11 @@ __device__ __forceinline__ unsigned long long wait_abort_code_of(unsigned who, u
 static __device__ __noinline__ bool wait_give_up(unsigned long long* word, unsigned long long elapsed,
                                                  unsigned long long bound, unsigned long long code) {
     if (word == nullptr) return elapsed > bound;
-    volatile unsigned long long* w = word;
-    if (*w != 0) return true;
+    unsigned long long w;
+    asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(w) : "l"(word) : "memory");
+    if (w != 0) return true;
     if (elapsed <= bound) return false;
-    *w = code;
+    *word = code;
     __threadfence_system();
     return true;
 }

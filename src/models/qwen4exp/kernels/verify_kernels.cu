@@ -259,11 +259,11 @@ __device__ __forceinline__ uint32_t* ctl_word(CommitCtl* c, int set, int which) 
 }
 __device__ __forceinline__ uint32_t ld_acquire(const uint32_t* p) {
     uint32_t v;
-    asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    asm volatile("ld.acquire.sys.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
     return v;
 }
 __device__ __forceinline__ void st_release(uint32_t* p, uint32_t v) {
-    asm volatile("st.release.gpu.global.u32 [%0], %1;" ::"l"(p), "r"(v) : "memory");
+    asm volatile("st.release.sys.global.u32 [%0], %1;" ::"l"(p), "r"(v) : "memory");
 }
 __device__ __forceinline__ unsigned long long globaltimer() {
     unsigned long long t;
@@ -272,7 +272,7 @@ __device__ __forceinline__ unsigned long long globaltimer() {
 }
 // Block-wide wait until *p == want, bounded (wait_abort.hpp): a commit that never ran sets the abort word and the
 // wait falls through instead of hanging.
-constexpr unsigned long long kFinisherBoundNs = 2000000000ull;
+constexpr unsigned long long kFinisherBoundNs = 60000000000ull;
 __device__ __forceinline__ void spin_until_eq(const uint32_t* p, uint32_t want, unsigned long long* abort, int what) {
     if (threadIdx.x == 0 && threadIdx.y == 0) {
         const unsigned long long t0 = globaltimer();

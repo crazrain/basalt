@@ -51,6 +51,33 @@ std::string released_note(bool drained) {
                    : "; its GPU waits were released but the GPU did not finish within 5 s";
 }
 }
+// The stuck layer's GPU stage stamps (ns, %globaltimer): which station the graph reached before it stopped.
+std::string Verifier::stamp_note(int l) const {
+    if (prof_ == nullptr) return "; stamps: no-buf";
+    const size_t np = (size_t) l + 1;   // every row up to the stuck layer: the last row with stamps is where the graph reached
+    std::vector<unsigned long long> all(np * (size_t) kProfPer);
+    if (cudaMemcpy(all.data(), prof_, np * (size_t) kProfPer * sizeof(unsigned long long),
+                   cudaMemcpyDeviceToHost) != cudaSuccess)
+        return "; stamps: copy-fail";
+    std::string s = "; stamps:";
+    char buf[64];
+    for (size_t r = 0; r < np; ++r) {
+        const unsigned long long* row = all.data() + r * kProfPer;
+        unsigned long long base = 0;
+        bool have = false;
+        for (int i = 0; i < kProfPer; ++i)
+            if (row[i] != 0) { base = row[i]; have = true; break; }
+        std::snprintf(buf, sizeof buf, " l%u", (unsigned) r);
+        s += buf;
+        for (int i = 0; i < kProfPer; ++i)
+            if (row[i] != 0) {
+                std::snprintf(buf, sizeof buf, " %u:+%lldms", i, (row[i] - base) / 1000000ull);
+                s += buf;
+            }
+        if (!have) s += " none";
+    }
+    return s;
+}
 
 bool Verifier::release_gpu_waits(int timeout_ms) {
     released_.store(true);
@@ -126,6 +153,13 @@ std::string Verifier::dm_note() const {
         const std::string ab = basalt::kernels::dec_moe_peer_diag(x.h_w + 32);
         if (!ab.empty()) s += ", its window " + ab;
     }
+    unsigned int probe[5] = {0, 0, 0, 0, 0};   // the bounded spin's record and the entry/gu counters (the kernel writes them)
+    cudaMemcpy(probe, d->vsync + basalt::kernels::kDmCap + 1, 20, cudaMemcpyDeviceToHost);
+    if (probe[4] != 0 || probe[1] != 0)
+        s += "; vram: " + std::to_string(probe[3]) + " blocks entered, " + std::to_string(probe[4]) + " past gate/up" +
+             (probe[1] ? "; spin word " + std::to_string(probe[0]) + " of " + std::to_string(probe[1]) + " in block " +
+                          std::to_string(probe[2])
+                       : "");
     return s;
 }
 

@@ -174,8 +174,8 @@ __global__ void dm_wait_kernel(const DmPlan* plan, const volatile uint32_t* peer
         dm_stat_record(stats, plan, layer);
         return;
     }
-    if (plan->counts[2] > 0 && (trigger & 2) == 0) while (*peer_done < ring) spin_pause();
-    if (plan->counts[3] > 0) while (*host_flag < ring) spin_pause();
+    if (plan->counts[2] > 0 && (trigger & 2) == 0) while (dm_ld_cv(peer_done) < ring) spin_pause();
+    if (plan->counts[3] > 0) while (dm_ld_cv(host_flag) < ring) spin_pause();
     __threadfence_system();
     pdl_wait();   // started during the down kernel: its rows are complete once this returns
 }

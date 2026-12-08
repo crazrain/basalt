@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "basalt/kernels/wait_abort.hpp"
 
 namespace basalt::kernels {
 
@@ -71,6 +72,9 @@ struct HcFusedArgs {
     /// all), the top-10 adds one to pub_ctr[1] once the ids and weights are, and the last up slice adds one to
     /// pub_ctr[2] once mixed is complete.  Null: no counts.
     unsigned* pub_ctr = nullptr;
+    /// the abort word the bounded hand-off waits read (wait_abort.hpp): the host's release, or the first waiter past
+    /// its bound, drops every waiter through.  Null: the waits fall back to the device's own word.
+    unsigned long long* abort = nullptr;
     /// 8-bit copies of w_down / w_up / w_inject (int8, one f16 scale per 32 consecutive values of a row); null: found
     /// from the copies hc8_prepare / hc8_register registered for the bf16 matrices (every read needs them).
     const int8_t* q_down = nullptr;

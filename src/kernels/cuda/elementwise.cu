@@ -184,9 +184,16 @@ void silu_inplace(float* x, int64_t n, void* stream) {
     sync_if_needed(stream, "silu_inplace");
 }
 
+// The doorbell's words are mapped host memory: on Windows the GPU's line stays stale unless the read takes
+// system scope; a volatile or gpu-scope read spins on the stale line forever (the ring never lands).
+__device__ __forceinline__ unsigned ld_sys(const volatile unsigned* p) {
+    unsigned v;
+    asm volatile("ld.acquire.sys.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
 __global__ void doorbell_wait_kernel(const volatile uint32_t* flag, const volatile uint32_t* seq) {
-    const uint32_t want = *seq;
-    while (*flag != want) spin_pause();
+    const uint32_t want = ld_sys(seq);
+    while (ld_sys(flag) != want) spin_pause();
     __threadfence_system();
 }
 
@@ -197,17 +204,17 @@ void doorbell_wait(const uint32_t* d_flag, const uint32_t* d_seq, void* stream) 
 }
 
 __global__ void doorbell_abort_wait_kernel(const uint32_t* flag, const uint32_t* seq, const uint32_t* abort) {
-    doorbell_spin(flag, *seq, abort, 1);
+    doorbell_spin(flag, ld_sys(seq), abort, 1);
 }
 
-void doorbell_wait(const uint32_t* d_flag, const uint32_t* d_seq, const uint32_t* d_abort, void* stream) {
+void doorbell_wait(const uint32_t* d_flag, const uint32_t* d_seq, const uint32_t* abort, void* stream) {
     if (d_flag == nullptr || d_seq == nullptr) return;
-    doorbell_abort_wait_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(d_flag, d_seq, d_abort);
+    doorbell_abort_wait_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(d_flag, d_seq, abort);
     check_launch("doorbell_wait");
 }
 
 __global__ void wait_word_kernel(const volatile uint32_t* word, uint32_t value) {
-    while (*word != value) spin_pause();
+    while (ld_sys(word) != value) spin_pause();
     __threadfence_system();
 }
 
@@ -217,7 +224,7 @@ void wait_word(const uint32_t* word, uint32_t value, void* stream) {
 }
 
 __global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t value) {
-    while (*flag < value) spin_pause();
+    while (ld_sys(flag) < value) spin_pause();
     __threadfence_system();
 }
 

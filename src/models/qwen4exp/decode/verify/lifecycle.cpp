@@ -301,7 +301,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     prof_on_ = diagnostics().profile;
     if (prof_on_) decode_gaps().host_on = true;
     if (next_ == nullptr && exp_flag("host_ev", 0) != 0) decode_events().enable(4000);
-    if (prof_on_) {
+    const bool stamps_on = prof_on_ || exp_flag("stamp_all", 0) != 0;
+    basalt::log::error("basalt", "stamps: on=%d exp=%g", (int) stamps_on, exp_flag("stamp_all", 0.0));
+    if (stamps_on) {   // the stage stamps: --profile or "stamp_all" in the config (the timeout reports read them)
+        pdl_off_ = true;   // the stamps ride the PDL chain otherwise; the captured graph's dependent launches race the cold window
         const size_t np = (size_t) g.n_layers * kProfPer + 8;
         if (cudaMalloc((void**) &prof_, np * 8) != cudaSuccess) { prof_on_ = false; prof_ = nullptr; cudaGetLastError(); }
         else { cudaMemset(prof_, 0, np * 8); prof_h_.assign(np, 0); }

@@ -10,6 +10,7 @@
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/kernels/pdl.hpp"
 #include "basalt/kernels/q8_1_finite.hpp"
+#include "basalt/kernels/wait_abort.hpp"
 
 #include <cooperative_groups.h>
 #include <cuda.h>
@@ -301,13 +302,13 @@ __device__ __forceinline__ void stamp(unsigned long long* dbg, int b, int i, int
 }
 __device__ __forceinline__ unsigned ld_acquire(const unsigned* p) {
     unsigned v;
-    asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    asm volatile("ld.acquire.sys.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
     return v;
 }
 // A value carried with the read's tag in one 64-bit access: a reader that sees the tag sees the value.
 __device__ __forceinline__ unsigned long long ld_tagged_raw(const unsigned long long* p) {
     unsigned long long v;
-    asm volatile("ld.relaxed.gpu.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
+    asm volatile("ld.relaxed.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
     return v;
 }
 __device__ __forceinline__ void st_tagged(unsigned long long* p, float v, unsigned tag) {
@@ -333,10 +334,26 @@ __device__ __forceinline__ void cta_signal(unsigned* ctr, int tid) {
     __syncthreads();
     if (tid == 0) asm volatile("red.release.gpu.global.add.u32 [%0], 1;" ::"l"(ctr) : "memory");
 }
-// fence false: the acquire load and the barrier order the CTA's later accesses (no full fence)
-__device__ __forceinline__ void cta_wait(const unsigned* ctr, unsigned target, int tid, bool fence = true) {
+// fence false: the acquire load and the barrier order the CTA's later accesses (no full fence).  A hand-off that
+// never comes must not outlive the engine's patience: the abort word (the host's release, or the first waiter past
+// its bound) drops every waiter through, and the graph after it ends with garbage results instead of hanging.
+constexpr unsigned long long kHcFusedBoundNs = 30000000000ull;
+__device__ __forceinline__ void cta_wait(const unsigned* ctr, unsigned target, int tid, bool fence = true,
+                                         unsigned long long* abort = nullptr) {
     if (tid == 0) {
-        while (ld_acquire(ctr) < target) {}
+        // a null word (a launch that missed it): the wait is bounded by kHcFusedBoundNs alone
+        unsigned long long t0;
+        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
+        while (ld_acquire(ctr) < target) {
+            __nanosleep(64);
+            unsigned long long t;
+            asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+            const unsigned long long el = t - t0;
+            if (el > kWaitPollNs &&
+                wait_give_up(abort, el, kHcFusedBoundNs,
+                             wait_abort_code_of(kWaitHcFused, (unsigned) target, 1u, blockIdx.x)))
+                break;
+        }
         if (fence) __threadfence();
     }
     __syncthreads();
@@ -1330,7 +1347,21 @@ __global__ void __launch_bounds__(THREADS, 1) hc_fused_kernel(const __grid_const
             float* const lsm = reinterpret_cast<float*>(smem + lst_off);
             if (tid == 0) {
                 qpeek = *reinterpret_cast<const volatile unsigned*>(&sy->q.v);
-                while (ld_acquire(&sy->down.v) < (unsigned) CN_ND) {}
+                {   // the down items' sums: the same hand-off rule as cta_wait
+                    unsigned long long* const abort = a.abort;
+                    unsigned long long t0;
+                    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
+                    while (ld_acquire(&sy->down.v) < (unsigned) CN_ND) {
+                        __nanosleep(64);
+                        unsigned long long t;
+                        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+                        const unsigned long long el = t - t0;
+                        if (el > kWaitPollNs &&
+                            wait_give_up(abort, el, kHcFusedBoundNs,
+                                         wait_abort_code_of(kWaitHcFused, (unsigned) CN_ND, 2u, blockIdx.x)))
+                            break;
+                    }
+                }
                 if (lst) {
 #if __CUDA_ARCH__ >= 900
                     asm volatile("fence.proxy.async;" ::: "memory");
@@ -1390,7 +1421,7 @@ __global__ void __launch_bounds__(THREADS, 1) hc_fused_kernel(const __grid_const
                 bulk_g2s(smem, a.w_router + (size_t) e0 * N, bytes, &bars[1]);
                 if (sh) bulk_g2s(smem + bytes, a.w_gate_sh, N * 2, &bars[1]);
             }
-            cta_wait(&sy->up.v, (unsigned) it.nu, tid, false);
+            cta_wait(&sy->up.v, (unsigned) it.nu, tid, false, a.abort);
             mbar_wait(&bars[1], rt_ph);
             rt_ph ^= 1u;
             stamp<DBG>(dbg, b, 4, tid);
@@ -2087,6 +2118,7 @@ static void hc_fused_read_tile(const HcFusedArgs& a, void* stream, bool chain = 
     }
     HcLaunch L{};
     L.a = a;
+    L.a.abort = wait_abort_device_word();
     L.nb = d.sms;
     L.slot = g_slot;
     g_slot = (g_slot + 1) % NSLOT;
@@ -2149,6 +2181,7 @@ static void hc_fused_read_wide(const HcFusedArgs& a, void* stream) {
     }
     HcLaunch L{};
     L.a = a;
+    L.a.abort = wait_abort_device_word();
     HcFusedArgs& h = L.a;
     if (a.w_inject != nullptr && h.q_inject == nullptr && !hc8_lookup(a.w_inject, &h.q_inject, &h.s_inject)) {
         basalt::log::error("basalt", "hc_fused_read: w_inject needs its 8-bit copy (hc8_prepare)");

@@ -899,21 +899,18 @@ add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/row_norm.cu
                         src/kernels/cuda/exl3_kernels.cu
                         src/ngram/ple_reader.cpp)
-# the dense stack's decode-window experts on tensor cores (the E2M1 codes convert with sm_120a instructions).
-# The Ada main build leaves them out: its decode-window experts are the integer MMQ kernels in `kernels`.
-if(NOT BASALT_ADA_MAIN)
+# the dense stack's decode-window experts on tensor cores. expert_tma.cuh streams with cp.async below sm_90, so
+# one tile library serves the main and the Ada build alike: a window's routed experts call gate_up_tile and
+# down_tile on every window, so refusing them would stop the server mid-window.
 add_library(kernels_tile STATIC src/kernels/cuda/moe_tile.cu src/kernels/cuda/head_topk.cu src/kernels/cuda/q8_mma.cu)
-set_target_properties(kernels_tile PROPERTIES CUDA_ARCHITECTURES ${BASALT_CUDA_ARCH_A})
+if(BASALT_ADA_MAIN)
+  set_target_properties(kernels_tile PROPERTIES CUDA_ARCHITECTURES ${CMAKE_CUDA_ARCHITECTURES})
+else()
+  set_target_properties(kernels_tile PROPERTIES CUDA_ARCHITECTURES ${BASALT_CUDA_ARCH_A})
+endif()
 target_include_directories(kernels_tile PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(kernels_tile PUBLIC core ${_gpu_runtime_target})
-endif()
-if(BASALT_ADA_MAIN)
-  target_link_libraries(kernels PUBLIC core artifact)
-  # the int8 mma (m16n8k32 s8) is Ada's own: dflash2's q8mma::run lives here when kernels_tile is not built
-  target_sources(kernels PRIVATE src/kernels/cuda/q8_mma.cu src/kernels/cuda/head_topk.cu src/kernels/cuda/moe_tile_ada.cpp)
-else()
-  target_link_libraries(kernels PUBLIC core artifact kernels_tile)
-endif()
+target_link_libraries(kernels PUBLIC core artifact kernels_tile)
 if(BASALT_MODEL_QWEN4EXP)
 # the tensor-core prompt attention vs the FP32 kernel and FP64 (GPU, synthetic, no model); with
 if(BUILD_TESTING)

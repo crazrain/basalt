@@ -185,12 +185,19 @@ __device__ void dm_xring_doorbells(const DmRouteArgs& a, const int32_t* nx) {
 }
 
 // both tiers' words polled together, each one's landing time kept (S[2] the peer, S[4] the CPU pool, S[3] both)
+// The tiers' done words are mapped host memory: on Windows a plain (or acquire) load can sit on the stale line,
+// so the waits fetch (.cv) every time.
+__device__ __forceinline__ unsigned dm_ld_cv(const volatile unsigned* p) {
+    unsigned v;
+    asm volatile("ld.global.cv.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
 __device__ void dm_poll_tiers(const DmPlan* plan, const volatile uint32_t* peer_done, const volatile uint32_t* host_flag,
                               uint32_t ring, unsigned long long* S) {
     bool pd = plan->counts[2] == 0, cd = plan->counts[3] == 0;
     while (!pd || !cd) {
-        if (!pd && *peer_done >= ring) { pd = true; S[2] = dm_clock(); }
-        if (!cd && *host_flag >= ring) { cd = true; S[4] = dm_clock(); }
+        if (!pd && dm_ld_cv(peer_done) >= ring) { pd = true; S[2] = dm_clock(); }
+        if (!cd && dm_ld_cv(host_flag) >= ring) { cd = true; S[4] = dm_clock(); }
         if (!pd || !cd) __nanosleep(32);
     }
     __threadfence_system();
@@ -1010,7 +1017,18 @@ __device__ __forceinline__ void dm_experts_down(DmShared& sm, const NativeExpert
         if (g != g_staged) {
             if (tid == 0) {
                 if (watch == nullptr) {
-                    while (*(volatile unsigned int*) (done + g) < (unsigned int) nrb) __nanosleep(20);
+                    unsigned v = *(const volatile unsigned int*) (done + g);
+                    unsigned spins0 = 0;
+                    while (v < (unsigned int) nrb) {
+                        __nanosleep(20);
+                        v = *(const volatile unsigned int*) (done + g);
+                        if (++spins0 > 30000u) {   // ~a second: record what the word held and leave, the stamps read it
+                            done[kDmCap] = v;
+                            done[kDmCap + 1] = (unsigned int) nrb;
+                            done[kDmCap + 2] = (unsigned int) blockIdx.x;
+                            break;
+                        }
+                    }
                     __threadfence();
                 } else if (!dm_wait_ge(*watch, &sm, done + g, (unsigned int) nrb, 1u, g, true)) {
                     sm.stop = 1;   // the window is aborted: its rows are not needed
@@ -1390,6 +1408,7 @@ __global__ void __launch_bounds__(kDmThreads) dm_vram_kernel(const DmPlan* __res
                                                              float* gate, float* up, float* out, unsigned int* sync) {
     __shared__ DmShared sm;
     const int tid = threadIdx.x;
+    if (threadIdx.x == 0) atomicAdd(sync + kDmCap + 4, 1u);   // the probe: blocks that entered the kernel
     const int ng = plan->counts[0];
     for (int i = tid; i <= ng; i += kDmThreads) {
         sm.start[i] = plan->start[i];
@@ -1402,6 +1421,7 @@ __global__ void __launch_bounds__(kDmThreads) dm_vram_kernel(const DmPlan* __res
     if (tid == 0) sm.ng = ng;
     __syncthreads();
     dm_experts<TG, TD>(sm, xq, L, gate, up, out, sync + 1, blockIdx.x, gridDim.x);
+    if (threadIdx.x == 0) atomicAdd(sync + kDmCap + 5, 1u);   // the probe: blocks past the gate/up phase
     if (dm_arrive(sync, gridDim.x, sync + 1, ng)) sync[0] = 0u;
 }
 

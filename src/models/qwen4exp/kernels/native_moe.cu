@@ -93,6 +93,22 @@ __device__ __forceinline__ float sh_mul(float a, float b) {
     asm("mul.rn.f32 %0, %1, %2;" : "=f"(d) : "f"(a), "f"(b));
     return d;
 }
+__device__ __forceinline__ unsigned ld_acquire_gpu(const volatile unsigned* p) {
+    unsigned v;
+    asm volatile("ld.acquire.sys.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
+// The combine's two waits sit on mapped-host words (the peer's done word and the host flag): on Windows a
+// sys-scope acquire load can still sit on the stale line, so those two reads fetch (.cv) every time.
+__device__ __forceinline__ unsigned ld_cv(const volatile unsigned* p) {
+    unsigned v;
+    asm volatile("ld.global.cv.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
+__device__ __forceinline__ void st_release_gpu(unsigned* p, unsigned v) {
+    asm volatile("st.release.sys.global.u32 [%0], %1;" ::"l"(p), "r"(v) : "memory");
+}
+
 __global__ void dm_combine_kernel(const float* __restrict__ parts, const float* peer_rows, const float* cpu_rows,
                                   const DmPlan* __restrict__ plan, const float* __restrict__ weights,
                                   const float* __restrict__ shared, float* __restrict__ output, int64_t n_embd, int k,
@@ -101,8 +117,8 @@ __global__ void dm_combine_kernel(const float* __restrict__ parts, const float* 
     __shared__ int s_kind[16];
     const int64_t tk = blockIdx.y;
     if (threadIdx.x == 0 && peer_done != nullptr) {
-        if (plan->counts[2] > 0) while (*peer_done < ring) __nanosleep(100);
-        if (plan->counts[3] > 0) while (*host_flag < ring) __nanosleep(100);
+        if (plan->counts[2] > 0) while (ld_cv(peer_done) < ring) __nanosleep(100);
+        if (plan->counts[3] > 0) while (ld_cv(host_flag) < ring) __nanosleep(100);
         __threadfence_system();
     }
     if (threadIdx.x < k) s_kind[threadIdx.x] = plan->kind[tk * k + threadIdx.x];
@@ -122,14 +138,6 @@ __global__ void dm_combine_kernel(const float* __restrict__ parts, const float* 
     }
     if (shared) sum += sh_gate ? sh_mul(shared[tk * n_embd + col], sh_gate[tk]) : shared[tk * n_embd + col];
     output[tk * n_embd + col] = sum;
-}
-__device__ __forceinline__ unsigned ld_acquire_gpu(const unsigned* p) {
-    unsigned v;
-    asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
-    return v;
-}
-__device__ __forceinline__ void st_release_gpu(unsigned* p, unsigned v) {
-    asm volatile("st.release.gpu.global.u32 [%0], %1;" ::"l"(p), "r"(v) : "memory");
 }
 // DEC_GLUE & 4: the same sums, four columns a thread with every row loaded before the first add; DEP: a
 // programmatic dependent of dec_moe_wait - CUDA0's rows, the weights and the shared row (all final once the wait
@@ -194,15 +202,15 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
         const bool cpu = plan->counts[3] > 0;
         pmark = !cpu && plan->counts[2] > 0;   // only the peers' rows to wait for
         if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) {
-            if (cpu) {
+            if (cpu && cpu_done != nullptr) {
                 st_release_gpu(cpu_seen, ring | 0x80000000u);   // waiting for the pool
-                while (*cpu_done < ring) __nanosleep(64);
+                while (ld_cv(cpu_done) < ring) __nanosleep(64);
                 __threadfence_system();
             }
             st_release_gpu(cpu_seen, pmark ? ring | 0x40000000u : ring);   // (pmark: waiting for the peers' rows)
         }
         if (cpu)
-            while (ld_acquire_gpu(cpu_seen) != ring) __nanosleep(32);
+            while (ld_cv(cpu_seen) != ring) __nanosleep(32);
     }
     // every other mapped row's load is issued before the first one is used
 #pragma unroll
@@ -229,7 +237,7 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
             bool rel = false;
             while (waiting(v[j])) {
                 if (rel) break;
-                if ((++spins & 63u) == 0u && *tag_done >= ring) { __threadfence_system(); rel = true; }
+                if ((++spins & 63u) == 0u && ld_cv(tag_done) >= ring) { __threadfence_system(); rel = true; }
                 v[j] = __ldcv(src);
             }
             if (spins > 0) {
