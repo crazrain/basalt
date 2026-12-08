@@ -148,13 +148,13 @@ PH1-13 through PH1-18 were appended after deeper source tracing to preserve the 
 2. Demonstrate the INT8-row load path and confirm row scale pointer/offset semantics.
 3. Verify actual pointers for weights, second paired weight and Q8_1 activations satisfy alignment.
 4. Make SM89 explicitly select Dense-SK when all predicates pass.
-5. Confirm each mandatory A3B **decode** caller has a safe route. Dense-SK covers attention/GDN/QSA K=2048/4096 projections when row/alignment/window predicates pass. The shared expert uses standard-pack kNativeI8Row gate/up/down paths via `shared_expert` / `shared_expert_multi` (`decode/layer.cpp:338-365`; verifier `record_layer.cpp:467-489`; `kernels/shared_expert.cu:107-149,175-192`). Validate the K=512 I8Row SwiGLU-down predicate on SM89 and retain Q8_1 + native_mmvq fallback. Do not route it through Dense-SK or routed NVFP4 kernels. Prompt INT8 is owned by PH1-18.
+5. Confirm each mandatory A3B **decode** caller has a safe route. Dense-SK covers attention/GDN/QSA K=2048/4096 projections when row/alignment/window predicates pass. The shared expert uses standard-pack kNativeI8Row gate/up/down paths (`decode/layer.cpp:338-365`; verifier `record_layer.cpp:467-489`). `native_i8row_swiglu_down_supported` requires 1..3 columns, K divisible by 512 and <=8192, and 16-byte weight alignment (`native_mmvq.cu:2943-2945`); A3B K=512 therefore uses the fused down path for T=1..3. Verify the Q8_1/native-MMVQ fallback for T>3 and the verifier's 320-row chunk boundaries. Do not route shared expert through Dense-SK or routed NVFP4 kernels. Prompt INT8 is owned by PH1-18.
 6. Keep the existing Dense TC path unchanged on SM120/SM121.
 7. Retain pair-kernel optimization only when both matrices independently satisfy the supported type and alignment contracts.
 
 **Acceptance:**
 - Machine-generated or test-logged projection matrix covers QSA, GDN, shared-expert and all other A3B INT8 projections.
-- Every mandatory A3B decode projection selects Dense-SK only when its actual K/output/alignment/window predicates pass; the K=512 shared-expert decode path is tested through `shared_expert` / `native_mmvq`. Prompt INT8 is verified separately under PH1-18.
+- Every mandatory A3B attention/GDN/QSA decode projection selects Dense-SK only when its actual K/output/alignment/window predicates pass; shared expert gate/up uses native_i8row_mmvq_multi and K=512 down uses I8Row SwiGLU T<=3 or Q8_1/native-MMVQ fallback T>3. Prompt INT8 is verified separately under PH1-18.
 - Every row reports the selected kernel and why.
 - Tests cover aligned/misaligned pointers, output rows just inside/outside the row multiple, single and paired projections, and column boundaries.
 - SM89 path parity is checked against a reference with max abs/rel and RMS errors.
