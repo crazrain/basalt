@@ -107,7 +107,7 @@ The A3B pack describes the shared expert's dense projection tensors in the dense
 |---|---|---|
 | P0 | Gate direct block-scaled FP4 prefill path on architecture | All SM89 prompt sizes route to MMQ, no Blackwell FP4 instruction is launched |
 | P0 | Keep native NVFP4 pack and scale tails intact | Blob bytes, offsets, tails and loaded metadata match reference |
-| P0 | Trace decode `kind` producer and force non-TMA path on SM89 | No SM89 execution can request TMA; no process exit on ordinary A3B decode |
+| P0 | Preserve `DecMoe::vram=-1` A3B grouped route; audit all writers and guard alternate modes | A3B 2048×512 uses `native_expert_grouped`; no alternate TMA mode is selectable on SM89 |
 | P0 | Validate NVFP4/NVFP4 decode template pair | GPU output parity at A3B geometry; all required templates/resources available |
 | P0 | Verify CPU AVX2/AVX-512 fallback | Same input/blob produces reference-equivalent output; tier accounting is visible |
 | P1 | Verify VRAM/host/PCIe expert movement and synchronization | No stale blob, scale-tail loss, ring reuse race or wrong expert placement |
@@ -128,8 +128,9 @@ The A3B pack describes the shared expert's dense projection tensors in the dense
 ## 8. P0-07 closure conditions
 
 - [ ] Trace all Qwen4-A3B routed expert call sites (prefill, decode, verify and server).
-- [ ] Trace the `kind` producer to its device/format capability checks.
-- [ ] Prove SM89 selects only non-TMA decode kernels.
+- [ ] Audit every initializer and writer of `DecMoe::vram`; preserve `-1` for A3B default.
+- [ ] Keep `DecMoe::vram` distinct from `DmRing::kind` host-tier classification.
+- [ ] Prove the A3B generic grouped path is SM89-safe; guard any reachable alternate TMA mode.
 - [ ] Confirm A3B NVFP4 GPU templates and instruction/resource requirements.
 - [ ] Confirm MMQ prefill path retains expert scale-tail semantics.
 - [ ] Confirm CPU fallback uses the same pack and provides measurable tier reporting.
