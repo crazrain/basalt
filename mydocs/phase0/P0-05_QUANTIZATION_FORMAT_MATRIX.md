@@ -97,7 +97,8 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - **Status:** CONFIRMED mandatory SM89 implementation gap.
 - **Sources:** `src/models/qwen4exp/kernels/gr.cu:68-91`; `src/models/qwen4exp/kernels/fused_gr.cu:48-78`; `src/models/qwen4exp/kernels/hc_fp8_mix.cu:631-650,852-885,940-978`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`.
 - **Observed:** A3B's standard HC FP8 rows are routed through `hc_fp8_mix_read`. The A3B wrapper invokes it with `T=1` for each token; this uses the stream path rather than the wider-window TMA path. The stream path nevertheless executes `mma_fp8_e4m3`, which is encoded as block-scaled MXFP8 (`kind::mxf8f6f4.block_scale`), not Ada's ordinary per-tensor FP8 MMA.
-- **Implication:** retain the published HC FP8 row format but add an Ada-compatible compute schedule. The implementation must preserve row/segment scales, rounding and accumulation order. A fallback that merely bypasses TMA still reaches the unsupported block-scaled instruction.
+- **Ada instruction candidate:** PTX ISA 9.2 documents the standard no-block-scale form `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32`. E4M3 alternate-type MMA requires SM89; `.kind` / `.block_scale` qualifiers require SM120a. Keep FP32 accumulation on the K32 Ada form.
+- **Implication:** retain the published HC FP8 row format but add an Ada-compatible compute schedule. Preserve row/segment scales, rounding and accumulation order. A fallback that merely bypasses TMA still reaches the unsupported block-scaled instruction.
 
 ### F05-08 — A3B dense INT8 rows map to the existing Dense-SK candidate
 
