@@ -40,6 +40,7 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-14 | GDN prompt CTA-local mbarrier init and BF16 path | PH1-01, PH1-02 | P0 | A3B BF16 prompt GDN compiles on SM89; no cluster fence; state parity passes |
 | PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
 | PH1-16 | Isolate unguarded SM90 Cluster/DSM kernel definitions | PH1-01, PH1-02 | P0 | All primary SM89 TUs compile without cluster-only definitions; Blackwell variants remain available |
+| PH1-17 | A3B profile, cache and memory-tier acceptance | PH1-01, PH1-09 | P0 | Profile packaged, cache/RAM formulas observable, PLE/KV capacity measured |
 | PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..17 | P0 | One RTX 4090 / one slot / text-only generation |
 | PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10, PH1-17 | P0 | Reproducible acceptance evidence |
 | PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
@@ -644,7 +645,10 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `gdn_gating_proj_kernel` in shared `dense_ops.cu` | PH1-16 | Unconditional `__cluster_dims__(1,1,8)` + DSM; no A3B caller located, but the shared-TU SM89 compilation boundary must be guarded and all other callers classified |
 | `hc8_down_kernel` in `hc8_gr.cu` | PH1-16 | Unconditional `__cluster_dims__(MAX_HC,1,1)` + DSM; guard from SM89 object and never use as standard A3B HC fallback |
 | `hc_fp8_read/place` / `DenseI8::place` | PH1-09 | Retain standard pack sections |
-| expert dispatch / residency plan | PH1-07/10 | Correct tier movement and explicit accounting |
+| expert dispatch / residency plan | PH1-07/10/17 | Correct tier movement and explicit accounting; capture cache/resident planner formulas and host headroom |
+| profile_key / qwen4exp-40x256.prof / package_release.py | PH1-17 | Standard A3B server profile is present and release package includes it; serve startup fails without a resolvable profile |
+| PleTable::open / PleReader / ple_row_cache | PH1-17 | 128-wide A3B IQ4_NL row is 72 bytes; 1M-row Direct cache has 72 MiB nominal payload, separate from full-table RAM mode |
+| qsa_kv_bytes_per_cell / QsaState | PH1-17 | Report K/V payload floor separately from indexer and session state |
 | hosted CI / release CMake matrix | PH1-01/11 | Add build lane and separate physical SM89 device gate |
 
 ---
@@ -661,6 +665,8 @@ A task can be marked complete only if both its code review and its acceptance ev
 6. PH1-13: A3B W8A8 head DP4A split and verifier-window policy.
 7. PH1-14: GDN prompt barrier and BF16 path.
 8. PH1-15: QSA prompt-union correctness and fallback coverage.
+9. PH1-16: isolate the unguarded Cluster/DSM/TMA device definitions before the SM89 build.
+10. PH1-17: verify A3B profile, expert-cache sizing, RAM headroom, PLE and KV capacity inputs.
 11. PH1-10: end-to-end A3B text serving.
 12. PH1-11: correctness, sanitizer, quality, memory/performance and Blackwell regression.
 13. PH1-12: Flash-Next and optional capabilities.
