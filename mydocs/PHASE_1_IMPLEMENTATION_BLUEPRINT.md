@@ -81,10 +81,11 @@ Implement in this order:
 3. Route Qwen NVFP4 prefill to MMQ on SM89; block direct block-scaled FP4 selection.
 4. Use the A3B 2048×512 generic `native_expert_grouped` NVFP4 decode route (Q8_1 + DP4A); audit all writers of `DecMoe::vram` and guard any alternate `dec_moe_vram` mode against SM89.
 5. Replace Dense TC's SM90-only A3B entrypoints with an Ada-compatible dense-SK/INT8 route where it covers the exact shape; implement missing variants only where no existing path covers it.
-6. Provide non-TMA QSA half-query projection.
-7. Keep the Qwen fused GDN middle-chain disabled on Ada until every unfused stage is proven safe.
-8. Replace cluster/DSM HC8 operations with a block-local or staged algorithm.
-9. Audit sampler, expert tile and other shared paths for architecture-specific launch dependencies.
+6. Keep A3B QSA on its regular 2048-wide `dense_proj` route (the `qsa_qproj_half` TMA gate is `N==2560`); separately track Flash-Next's 2560-wide path.
+7. Keep the Qwen fused GDN middle-chain disabled on Ada; route every ordinary and segmented recurrence call through split kernels because current wrappers still select cluster RecK/SegK.
+8. Add an Ada standard-E4M3 FP8 MMA implementation for A3B HC FP8; the current T=1 stream path avoids TMA but uses block-scaled MXFP8 MMA.
+9. Keep HC8 cluster operations behind a separate capability gate; only port a block-local HC8 algorithm if the selected pack/fallback requires it.
+10. Audit sampler, expert tile and other shared paths for architecture-specific launch dependencies.
 
 **Acceptance:** each fallback has kernel-level parity, resource/occupancy evidence and an explicit runtime dispatch test. No mandatory A3B call site can reach a Blackwell-only device body.
 
@@ -201,8 +202,10 @@ Actual kernel tasks may be developed in small independent commits, but acceptanc
 | SM89 primary is mistaken for peer Ada | Critical | P0-02 root and GPU-select gates | Independent primary arch lane and runtime predicate |
 | A3B prefill selects native FP4 on SM89 | Critical | `experts.hpp` and `moe_fp4.cu` | Explicit capability gate; route to MMQ |
 | Decode MoE alternate TMA mode is reached on Ada | Critical | `DecMoe::vram` defaults to -1; A3B `n_ff=512` bypasses 640-wide glue; generic grouped route is selected | Audit all field writers; keep A3B grouped route and reject TMA mode on SM89 |
-| Dense TC/QSA projection enters SM90-only stub | Critical | P0-04 kernel/guard analysis | Public capability dispatch and tested fallback |
-| Fused GDN/HC relies on TMA or Cluster | Critical | P0-04 | Use split/block-local alternatives |
+| Dense TC projection misses the dense-SK shape gate | High | `dense_tc()` uses `dense_sk()` only when the A3B INT8-row predicate passes; qsa half projection is not selected at N=2048 | Enumerate all A3B output shapes/alignment; prohibit SM90-only fallthrough |
+| GDN normal/segmented recurrence selects cluster template | Critical | `dec_gdn_rec()` / `dec_gdn_rec_seg()` still use RecK/SegK; split APIs exist | Make SM89 dispatch use split APIs for every A3B mode |
+| Standard A3B HC FP8 uses MXFP8 block-scaled MMA | Critical | `hc_fp8_mix` T=1 stream uses `mma_fp8_e4m3` block-scale PTX | Implement per-tensor E4M3 MMA or validated fallback; preserve row scales |
+| HC8 alternate fallback launches Cluster operations | High | `hc8_down_kernel` cluster dimensions; standard FP8 pack normally avoids it | Keep HC8 inaccessible on SM89 unless an Ada implementation is selected |
 | CPU fallback masks a broken GPU path | High | Expert tier dispatcher | Report GPU/CPU row share and timing |
 | NVFP4 scale tail is dropped during copy/gather | Critical | native expert and MMQ layouts | Explicit tail parity and copy-boundary tests |
 | 24 GB VRAM budget is exceeded | High | model pack and memory-tier design | Bounded cache, per-category VRAM telemetry |
