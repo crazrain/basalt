@@ -36,16 +36,16 @@ This file converts the source findings into implementation-sized work items. Fil
 | PH1-07 | NVFP4 decode and expert tiers | PH1-02 | P0 | A3B 2048×512 grouped decode works and tier accounting is correct |
 | PH1-08 | QSA, KV and sequence lifecycle | PH1-02, PH1-03 | P0 | A3B attention and state lifecycle run on Ada-safe paths |
 | PH1-09 | A3B loader, PLE, embedding and head | PH1-01, PH1-02 | P0 | Standard pack loads without expert or HC re-quantization |
+| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..17 | P0 | One RTX 4090 / one slot / text-only generation |
+| PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10, PH1-17 | P0 | Reproducible acceptance evidence |
+| PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
 | PH1-13 | W8A8 output-head Ada target split | PH1-01, PH1-02, PH1-09 | P0 | A3B `head_i8` T=1..8 uses Ada DP4A; TMA GEMM stays Blackwell-only |
 | PH1-14 | GDN prompt CTA-local mbarrier init and BF16 path | PH1-01, PH1-02 | P0 | A3B BF16 prompt GDN compiles on SM89; no cluster fence; state parity passes |
 | PH1-15 | QSA prompt-union parity and fallback | PH1-01, PH1-02, PH1-03 | P0 | A3B union and split-D paths preserve block IDs/attention outputs on SM89 |
 | PH1-16 | Isolate unguarded SM90 Cluster/DSM kernel definitions | PH1-01, PH1-02 | P0 | All primary SM89 TUs compile without cluster-only definitions; Blackwell variants remain available |
 | PH1-17 | A3B profile, cache and memory-tier acceptance | PH1-01, PH1-09 | P0 | Profile packaged, cache/RAM formulas observable, PLE/KV capacity measured |
-| PH1-10 | One-GPU text serving integration | PH1-03..09, PH1-13..17 | P0 | One RTX 4090 / one slot / text-only generation |
-| PH1-11 | Correctness, sanitizer, quality and performance gate | PH1-10, PH1-17 | P0 | Reproducible acceptance evidence |
-| PH1-12 | Flash-Next / optional features | PH1-11 | P1 | Independent `kFlash` and optional-feature acceptance |
 
-Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in parallel branches only after PH1-01/02 establish a stable build and capability interface; PH1-13 also depends on the PH1-09 head_i8 loader contract. PH1-17 depends on PH1-09's standard pack and loader contract. The merge order remains dependency-gated.
+PH1-13 through PH1-17 were appended after deeper source tracing to preserve the already assigned PH1-01..PH1-12 identifiers. Ticket numbering is therefore not a strict implementation order; the dependency column and Section 5 implementation gate ordering are authoritative. Work items PH1-03 through PH1-09 and PH1-13 through PH1-17 may be developed in bounded branches only after PH1-01/02 establish a stable build and capability interface. PH1-13 also depends on the PH1-09 head_i8 loader contract; PH1-17 depends on PH1-09's standard pack and loader contract. The merge order remains dependency-gated.
 
 ---
 
