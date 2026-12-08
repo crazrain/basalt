@@ -558,3 +558,14 @@ The inventory is not declared exhaustive until PH1-16's repository-wide scan cov
 - **Implication:** the Ada work is not a runtime-only branch fix. Extract `gemv_kernel<T>`, `gemv_segmented` and the minimum common plane/scale helpers into an Ada target or otherwise compile-guard the TMA half. Preserve the Blackwell `prefill_i8` path for T>8.
 - **Test gap:** `tests/kernels/i8_gemm_epilogue_test.cpp` links the existing `prefill_i8` target; its T=1/5/8 coverage does not prove an Ada-built object. Add a separate test target linked to the Ada GEMV implementation, and assert T=9 never enters TMA.
 
+
+
+### F04-A3B-10 — The A3B INT8 output head's DP4A kernel cannot be used from the existing Blackwell-only library on SM89
+
+- **Status:** CONFIRMED target mismatch; extraction/dispatch is a Phase 1 task.
+- **Sources:** `src/prefill/i8_gemm.cu:1-7,108-121,185-197,315-332,576-583,651-689`; `include/basalt/prefill/i8_gemm.hpp:41-50`; `src/models/qwen4exp/kernels/dense_w8a8.cu:90-126`; `src/models/qwen4exp/load/token_path.cpp:141-144`; `src/models/qwen4exp/decode/native_head.cpp:187-195`; `src/models/qwen4exp/decode/verify/record_head.cpp:89-92`; root `CMakeLists.txt:2518-2521`.
+- **Observed:** `i8_gemm.cu` contains both the TMA GEMM (tensor maps, mbarrier and cluster fence) and the DP4A `gemv_segmented` path. `gemm_segmented` routes up to eight tokens into GEMV but larger windows into the TMA GEMM.
+- **Target:** the full TU is in `prefill_i8`, explicitly assigned the Blackwell A-variant. The Qwen4Exp kernel library links this target, so the DP4A branch is not presently supplied as an SM89-built code object.
+- **Actual A3B calls:** ordinary generation is fixed T=1 through `NativeHead::run`; verifier passes its actual window size to the same `w8a8_head` wrapper.
+- **Implication:** split the DP4A GEMV implementation and minimum plane/scale helpers into an Ada-capable target (or isolate TMA code behind correct architecture guards). Provide an SM89 wrapper for T≤8 and an explicit T>8 reject/chunk policy. Keep the existing Blackwell A-variant library for full TMA GEMM.
+- **Validation gap:** existing `i8_gemm_epilogue_test` links `prefill_i8` and exercises both GEMV and TMA windows. It does not demonstrate that a separately built Ada GEMV object exists. Add a dedicated SM89 GEMV test target and preserve the existing Blackwell test.
