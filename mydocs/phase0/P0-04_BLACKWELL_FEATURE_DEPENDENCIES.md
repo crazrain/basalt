@@ -351,7 +351,7 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 - [ ] Verify persistent GDN/HC fusion remains disabled on SM89 and every unfused stage is safe.
 
 
-## 3.16 Qwen4-A3B QSA attention and selection: SM89 fallback already exists
+## 3.15 Qwen4-A3B QSA attention and selection: SM89 fallback already exists
 
 **Status:** source-confirmed candidate path; physical RTX 4090 parity remains pending.  
 **Sources:** `src/models/qwen4exp/prefill/qsa.cpp:138-198`; `src/models/qwen4exp/decode/layer.cpp:1290-1342`; `src/models/qwen4exp/kernels/qsa_select.cu:1207-1245,1330-1415`; `src/models/qwen4exp/kernels/qsa_prompt_attn.cu:28-70`; `src/models/qwen4exp/kernels/qsa_decode_attn.cu:27-70`; `src/models/qwen4exp/kernels/qsa_dec_fused.cu:40-80`; `src/models/qwen4exp/kernels/qsa_prompt_attn_body.inc:1-25,460-490`.
@@ -403,14 +403,14 @@ This decision **does not** claim that all NVFP4 paths are already SM89-compatibl
 This is a source-level compatibility assessment, not evidence of RTX 4090 model-level success.
 
 
-## 3.17 Shared GDN gating-projection kernel: compile risk versus A3B runtime dependency
+## 3.16 Shared GDN gating-projection kernel: compile risk versus A3B runtime dependency
 
 - **Source:** `src/kernels/cuda/dense_ops.cu:397-506,1050-1073`; exported declaration in `include/basalt/kernels/dense_ops.hpp:50-53`.
 - **Observed:** `gdn_gating_proj_kernel` declares `__cluster_dims__(1,1,GP_S)`, calls cluster synchronization and maps remote shared-memory ranks. Its public wrappers launch it directly without a visible architecture dispatch in those functions.
 - **A3B caller boundary:** the inspected A3B prompt path in `src/models/qwen4exp/prefill/gdn.cpp` uses `gdn_gates()` followed by `gdn_recurrence_bf16()`; decode uses `dec_gdn_gates()` and `dec_gdn_rec*`. No A3B caller to this separate `gdn_gating_proj()` wrapper was located in the traced model call graph.
 - **Classification:** **UNRESOLVED common-TU compile/ownership risk, not a confirmed A3B runtime blocker.** Before SM89 build, verify whether the cluster kernel is emitted/instantiated in the shared `kernels` target and whether an external model calls the wrapper. A3B acceptance must not accidentally route to it. If the translation unit cannot compile the cluster body for SM89, guard/split that implementation while retaining the Blackwell path.
 
-## 3.18 NVIDIA architecture and PTX confirmation for HC FP8
+## 3.17 NVIDIA architecture and PTX confirmation for HC FP8
 
 - [Transformer Engine datatype and hardware support matrix](https://docs.nvidia.com/deeplearning/transformer-engine/support_matrix.html) classifies compute capability 8.9 as supporting per-tensor FP8 but not FP8 block scaling, MXFP8 or the native NVFP4 recipe. This is a library recipe matrix; it does not mean an NVFP4 file cannot be run using another arithmetic path.
 - [NVIDIA PTX ISA 9.5](https://docs.nvidia.com/cuda/parallel-thread-execution/), section 9.7 warp-level MMA: E4M3/E5M2 alternate-type MMA requires SM89. The standard no-block-scale form `mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32` is in the SM89-supported FP8 MMA family. The `.kind`, `.block_scale` and `.scale_vec_size` qualifiers are architecture-gated to Blackwell-class targets; the K32 FP16-accumulator variant has an additional SM120 requirement, so the initial Ada candidate must retain FP32 accumulation.
@@ -418,7 +418,7 @@ This is a source-level compatibility assessment, not evidence of RTX 4090 model-
 
 **Implementation interpretation:** Basalt's HC FP8 kernel multiplies E4M3 codes after applying activation segment and weight row scales outside the MMA. The block-scale arguments in the present helper are unit scale values used to preserve the raw dot; they are not the pack's actual row/segment scales. An Ada helper can therefore keep the same E4M3 inputs, FP32 accumulator and external scale application while removing `.kind`/`.block_scale` operands. This is a source-backed implementation candidate, not yet a compiled or measured result.
 
-## 3.19 A3B prompt GDN chunk kernel: CTA barrier initialized with an SM90-only fence scope
+## 3.18 A3B prompt GDN chunk kernel: CTA barrier initialized with an SM90-only fence scope
 
 - **Status:** CONFIRMED mandatory SM89 source incompatibility candidate; exact replacement must preserve barrier-initialization ordering.
 - **A3B caller:** `src/models/qwen4exp/prefill/gdn.cpp:35-52` calls `gdn_gates()` and then `gdn_recurrence_bf16()` for every GDN prompt chunk. This is a separate prompt implementation from decode's `gdn_window.cu`.
@@ -439,7 +439,7 @@ Official ISA reference:
 
 This is a separate P0 issue from decode's `rec_kernel`/split dispatch. A working decode recurrence path does not close prefill GDN.
 
-## 3.20 A3B PLE table: host-side row gather is the default prompt route
+## 3.19 A3B PLE table: host-side row gather is the default prompt route
 
 - **Status:** SOURCE-CONFIRMED Ada candidate; storage/PCIe/RAM budgets and physical throughput remain unmeasured.
 - **Model contract:** `docs/models/qwen4-35b-a3b.md:17-19,29,59-60` identifies the n-gram/Persistent-Layer-Embedding table as IQ4_NL and says `--ple-io direct` is default; `--ple-io ram` locks the table in RAM. The A3B shape is 2048-wide, so the per-layer PLE row width is derived from the active shape (`n_embd / 16 = 128`), not copied from Flash-Next's 2560-wide (160-value) table constants.
@@ -452,7 +452,7 @@ This is a separate P0 issue from decode's `rec_kernel`/split dispatch. A working
 - **Implication:** the standard A3B PLE format does not require a Blackwell-only arithmetic instruction for the traced prompt route. Its risk is storage latency, host staging, pinned-buffer behavior, PCIe overlap, RAM commitment and correct reuse of the two staging buffers—not TMA/cluster compatibility.
 - **Required validation:** run the existing `tests/ngram/ple_reader_test.cpp`, `ple_reader_concurrency_test.cpp`, `ple_reader_ram_test.cpp`, `tests/kernels/ple_gather_pool_test.cpp`, and Qwen4Exp PLE parity tests in the SM89 build. Compare Direct and RAM row bytes, dequantized values and PLE outputs using the same A3B pack; record bytes read, cache hit/miss, CPU gather time, H2D transfer time, peak RAM/pinned RAM and overlapped time. The A3B table dimensions and row-byte calculation must be read from the actual file metadata, not inferred from the Flash-Next 160-wide comments.
 
-## 3.21 Q8_0 token embedding: mapped host memory and ordinary dequantization
+## 3.20 Q8_0 token embedding: mapped host memory and ordinary dequantization
 
 - **Status:** SOURCE-CONFIRMED Ada candidate; host-registration fallback and RTX 4090 transfer performance remain unvalidated.
 - **Sources:** A3B format contract `docs/model-file/qwen4-35b-a3b.md:51-52`; loader/runtime `src/models/qwen4exp/decode/native_head.cpp` (`NativeEmbed::load`, `gather_dev`, `gather_one`); kernels `src/kernels/cuda/iq_kernels.cu:3572-3586`.
@@ -460,15 +460,15 @@ This is a separate P0 issue from decode's `rec_kernel`/split dispatch. A working
 - **Fallback risk:** if mapped/pinned host allocation or device aliasing fails, the current loader can fall back to a full VRAM allocation. That must be visible in the memory report because it changes the 24 GB VRAM budget materially.
 - **Implication:** Q8_0 embedding is an Ada-capable arithmetic candidate. Validate host registration, the device pointer alias, optional hot-row copies, PCIe reads and the full-VRAM fallback on the RTX 4090. Do not treat the source path as proof that the pinned-memory allocation will always succeed under the target OS and memory pressure.
 
-## 3.22 A3B INT8 output head: DP4A GEMV is usable for short windows, but its current library is Blackwell-only
+## 3.21 A3B INT8 output head: DP4A GEMV is usable for short windows, but its current library is Blackwell-only
 
 - **Status:** CONFIRMED build/dispatch gap for the mandatory W8A8 head; ordinary one-token execution has an existing Ada arithmetic candidate.
-- **Pack and loader:** the standard A3B Basalt pack contains the `head_i8` section. `src/models/qwen4exp/decode/native_head.cpp` (`NativeHead::load_i8`) validates the input/output dimensions and reads INT8 codes plus FP32 row scales. The public `NativeHead::run` wrapper passes a fixed `T=1` to `w8a8_head` (`native_head.cpp:187-195`). This establishes that wrapper's one-token contract, but the inspected source review has not yet located its ordinary serving callsite; do not assume it is the active text-generation route without tracing the engine caller.
+- **Pack and loader:** the standard A3B Basalt pack contains the `head_i8` section. `src/models/qwen4exp/decode/native_head.cpp` (`NativeHead::load_i8`) validates the input/output dimensions and reads INT8 codes plus FP32 row scales. The standard ordinary serving callsite is confirmed: `src/models/qwen4exp/load/token_path.cpp:141-144` defines `run_head`, which calls `native_head.run(...)` when the native head is loaded. `NativeHead::run` then passes fixed `T=1` to `w8a8_head` (`native_head.cpp:187-195`).
 - **Verifier callsite:** `src/models/qwen4exp/decode/verify/record_head.cpp:89-92` passes the verifier window's actual `T` to `w8a8_head`. `Verifier::run_begin` accepts a window size from 1 through `solo_max_t()` (`src/models/qwen4exp/decode/verify/execution.cpp`); it is not constrained to one token. Therefore verifier windows can cross the T=8 boundary.
 - **Kernel dispatch:** `src/models/qwen4exp/kernels/dense_w8a8.cu` forwards to `i8::gemm_segmented`. In `src/prefill/i8_gemm.cu`, `gemm_segmented` sends `T <= 8` to `gemv_segmented`, which uses integer `dp4a`; `T > 8` takes the tiled GEMM route.
 - **The TMA boundary:** the same `i8_gemm.cu` translation unit contains TMA tensor-map transfers, `mbarrier` handling and `fence.mbarrier_init.release.cluster` for the larger-window GEMM path. The current root build creates `prefill_i8` with `CUDA_ARCHITECTURES=${BASALT_CUDA_ARCH_A}` (`CMakeLists.txt:2519-2523`); Qwen4Exp links it as a dependency of `model_qwen4exp_kernels` (`src/models/qwen4exp/qwen4exp.cmake:4-69`). This is a 120a/121a-specialized library, not an SM89 primary target.
 - **Important distinction:** the fact that the `T <= 8` branch calls a DP4A kernel does not make the containing `prefill_i8` object Ada-compilable. The TMA device body and cluster-scope fence must be separated or guarded so the SM89 build can compile and link only the short-window DP4A implementation.
-- **First-port rule:** the initial text-serving acceptance requires the actual ordinary serving head callsite to be traced and routed to an Ada-built DP4A head object for its real `T`. `NativeHead::run` is a fixed-T=1 wrapper, but the standard engine callsite must be established before asserting it is the active text-generation route. This is a distinct acceptance from multi-token verifier support. Verifier windows with `T<=8` are arithmetic candidates for the same DP4A object; `include/basalt/prefill/i8_gemm.hpp:57-59` fixes `kGemvMaxT=8`, and `T>8` currently enters TMA GEMM. `Verifier::run_begin` only bounds `T` by `solo_max_t()` (`execution.cpp:108-109`), so this is a real multi-token dispatch boundary. Before enabling such a window on SM89, either split it into DP4A chunks of at most eight rows or add a separately validated non-TMA INT8 GEMM. Otherwise reject/defer those verifier configurations before launch. Do not claim general verifier support merely because the single-token path works.
+- **First-port rule:** the standard ordinary generation callsite is confirmed as `load/token_path.cpp:141-144` → `NativeHead::run(T=1)`. Route that call to an Ada-built DP4A head object. Treat multi-token verifier support as a separate acceptance: verifier `T<=8` is a candidate and `T>8` must be rejected/deferred or handled by a separately validated chunked/non-TMA fallback. Verifier windows with `T<=8` are arithmetic candidates for the same DP4A object; `include/basalt/prefill/i8_gemm.hpp:57-59` fixes `kGemvMaxT=8`, and `T>8` currently enters TMA GEMM. `Verifier::run_begin` only bounds `T` by `solo_max_t()` (`execution.cpp:108-109`), so this is a real multi-token dispatch boundary. Before enabling such a window on SM89, either split it into DP4A chunks of at most eight rows or add a separately validated non-TMA INT8 GEMM. Otherwise reject/defer those verifier configurations before launch. Do not claim general verifier support merely because the single-token path works.
 - **Existing validation entrypoint:** `tests/kernels/i8_gemm_epilogue_test.cpp` covers token counts including 1, 5, 8 and larger values (24, 100, 300, 1000 and 4700/5000), with output-store/epilogue and split/stream-K cases. Preserve its Blackwell TMA coverage and add Ada-specific tests for the actual ordinary serving head caller, `NativeHead::run()` fixed `T=1`, and `Verifier::WindowRecorder::head()` actual window `T`; prove `T=1..8` selects DP4A and `T=9` is rejected or chunked without reaching TMA.
 - **Implication:** the standard `head_i8` storage format remains P0 and must not be requantized. The SM89 work is a build/dispatch split for its DP4A GEMV route, a fixed-T=1 ordinary decode gate, and a separate verifier-window policy/test for `T > 8`; it is not a replacement for the whole output head.
 
@@ -478,18 +478,7 @@ Official architecture references:
 - [CUDA compute capability table](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html): CC 8.9 supports at most 99 KiB opt-in shared memory per block.
 
 
-## 3.15 GDN prompt uses CTA-local mbarriers but emits an SM90-only cluster fence
-
-- **Status:** CONFIRMED SM89 compile/dispatch blocker for the mandatory A3B prompt recurrence.
-- **Sources:** `src/kernels/cuda/gdn_prompt.cu:276-300,473-495,648-688,726-766`; `src/models/qwen4exp/prefill/gdn.cpp:21-55`.
-- **Observed:** `ChunkShared` stores `full[]` and `empty[]` in the kernel's dynamic shared memory. `mbar_init()` uses `mbarrier.init.shared::cta.b64`. Only thread 0 initializes the barriers; all producer and consumer warps are in that same CTA. The kernel then unconditionally emits `fence.mbarrier_init.release.cluster`, followed by `__syncthreads()`.
-- **Architecture rule:** PTX specifies `mbarrier.init.shared::cta` for SM80+ and provides a CTA-local sequence followed by `bar.sync`. PTX ISA target requirements identify `.cluster` scope and release/acquire fence qualifiers as SM90+.
-- **A3B call:** `Prefill::Run::Chunk::gdn` invokes `gdn_recurrence_bf16`, whose BF16 specialization reaches the same `gdn_chunk_kernel`.
-- **Implication:** the unconditional cluster fence is not justified by the CTA-local barrier ownership and will block the SM89 code object. Preserve the CTA barrier after initialization and verify its ordering; do not introduce cluster barrier semantics for this kernel.
-- **Test gap:** the existing `gdn_chunk_parity.cu` `run_new()` calls the FP32 `gdn_recurrence` overload. It provides valuable algorithm/state coverage but does not prove the BF16 A3B entrypoint selected by prefill.
-- **Required proof:** compile and test the real BF16 entrypoint on SM89, compare output/state/history against reference, test partial/split chunks and run synccheck/racecheck.
-
-## 3.16 A3B QSA prompt-union is an Ada candidate with a missing direct parity test
+## 3.22 A3B QSA prompt-union is an Ada candidate with a missing direct parity test
 
 - **Status:** LIKELY SM89-compatible implementation; production call/shape coverage is source-confirmed, exact physical path and fallback correctness remain to be tested.
 - **Sources:** `src/models/qwen4exp/prefill/qsa.cpp:245-282`; `src/models/qwen4exp/kernels/qsa_prompt_union.cu:1-15,84-114,950-1003`; `src/models/qwen4exp/kernels/qsa_prompt_attn.cu:48-55`; `src/models/qwen4exp/kernels/qsa_select.cu:844-875,911-975,1316-1422`.
@@ -500,7 +489,7 @@ Official architecture references:
 
 
 
-## 3.17 Unconditional Cluster/DSM kernel definitions in primary-inherited CUDA targets
+## 3.23 Unconditional Cluster/DSM kernel definitions in primary-inherited CUDA targets
 
 - **Status:** CONFIRMED source dependency; actual SM89 ptxas result awaits an authorized build.
 - **Sources:** `src/kernels/cuda/dense_ops.cu:392-403,490-506,1050-1073`; `src/models/qwen4exp/kernels/hc8_gr.cu:160-195,195-235`; P0-02 target matrix; P0-03 shared and Qwen4Exp target maps.
