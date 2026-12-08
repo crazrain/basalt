@@ -51,7 +51,9 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - Direct Blackwell FP4 block-scaled MMA is never launched on SM89.
 - NVFP4 prefill runs through MMQ and retains expert scale-tail semantics.
 - NVFP4 decode exercises the A3B 2048×512 `native_expert_grouped` DP4A route; verify the loaded format/layout, scale-tail propagation and that the alternate `dec_moe_vram` TMA mode cannot be selected on SM89.
-- A3B HC FP8 single-token read passes parity using the Ada FP8 MMA path; the tested instruction stream contains no block-scaled MXFP8 operation.
+- A3B HC FP8 decode `hc_fp8_mix_read(T=1)` passes parity using the Ada FP8 MMA path; the instruction stream contains no block-scaled MXFP8 operation.
+- A3B prompt dense INT8 runs at T=1,8,9 and larger chunks through a separately compiled Ada object; no SM89 execution reaches `prefill_i8`'s TMA GEMM.
+- A3B prompt HC FP8 read/up candidates pass parity and the down projection uses a non-TMA per-tensor E4M3 path; no block-scaled FP8 instruction reaches SM89.
 - Prompt GDN compiles and runs its CTA-local mbarrier/`cp.async` pipeline on SM89 without a cluster-scope `fence.mbarrier_init` instruction; prompt state and convolution history pass parity for full/partial chunks.
 - Decode GDN ordinary and segmented recurrence use split kernels on SM89; recurrent state and output pass parity at A3B geometry.
 - QSA A3B follows the 2048-wide regular projection path; the 2560-wide `qsa_qproj_half` TMA launcher is never selected.
@@ -135,7 +137,9 @@ This document defines validation design using the current source and existing te
 | Area | Existing test | Current coverage | Missing SM89 acceptance |
 |---|---|---|---|
 | Dense INT8 pack | tests/models/qwen4exp/dense_i8_test.cpp | Metadata, tensor geometry, code/scale offsets and placement partitioning | Dense-SK selection, alignment boundaries, output parity and no Dense-TC fallthrough |
-| HC FP8 | tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp | Synthetic E4M3 code/scale registration; T=1..8 per-token/window self-consistency | Independent reference output, real pack loader path, Ada instruction selection and numeric errors |
+| HC FP8 decode | tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp | Synthetic E4M3 code/scale registration; T=1..8 per-token/window self-consistency | Independent reference output, real pack loader path, Ada instruction selection and numeric errors |
+| HC FP8 prompt | tests/kernels/fp8_a8_gemm_test.cu and A3B `prefill_a3b` kernels | Existing GEMM test is linked to A-variant `fp8_tma`; A3B read/up path has no independent full-prompt test identified | Add Ada down-GEMM reference test plus real-pack read/up/full-HC tests |
+| Dense INT8 prompt | tests/kernels/i8_gemm_epilogue_test.cpp | Existing test covers DP4A GEMV and TMA GEMM but links only Blackwell A-variant `prefill_i8` | Add Ada GEMV extraction test and long-prompt no-TMA path tests |
 | NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around FP4_MIN_TOKENS; full prompt path |
 | NVFP4 decode | Format tables and CPU native expert kernels | Source-level format support and grouped-kernel instantiations | Exact SM89 code generation, A3B output parity and expert tier movement |
 | GDN prompt recurrence | tests/models/qwen4exp/prefill/gdn_chunk_parity.cu | Chunk algorithm and historical reference coverage; verify actual production-kernel linkage and coverage | SM89 production gdn_prompt.cu compile, CTA barrier ordering, full/partial chunk state parity and sanitizer results |
@@ -210,3 +214,11 @@ The current `i8_gemm_epilogue_test` is linked to Blackwell A-variant `prefill_i8
 - Report KV payload floor separately from QSA indexer state, RoPE, sessions, scratch and host mirror.
 - Include container-aware available/pinnable RAM and configured resident headroom in every result.
 
+
+
+### Prompt Dense INT8 and HC FP8 acceptance boundaries
+
+- Standard A3B prompt dense INT8 must be tested through `dense_proj → Gemm::i8_multi → gemm_segmented`, not only through decode Dense-SK. Include every A3B projection K, especially shared-expert down K=512.
+- The DP4A short-window implementation must be linked from a separate SM89 object. Exercise T=1, 8, 9 and a larger prompt chunk; T>8 must chunk safely or run the Ada INT8-MMA path, never the Blackwell TMA GEMM.
+- HC FP8 prompt coverage must test `hc_read_f8`, `gr_up_mix_f8`, and the down product separately. The existing decode HC self-consistency test does not establish prompt down GEMM correctness.
+- Run real pack codes/scales through the loader path and compare the full prompt HC result with an independent E4M3/FP32 reference.
