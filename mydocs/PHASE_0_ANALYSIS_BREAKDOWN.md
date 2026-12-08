@@ -1,6 +1,6 @@
 # Phase 0 — SM89 Source Compatibility Analysis Breakdown
 
-**Document version:** 1.0.0  
+**Document version:** 1.1.0  
 **Status:** Investigation plan  
 **Scope:** Documentation and source inspection only; no implementation
 
@@ -48,15 +48,15 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 | P0-02 | Build system and architecture gates | COMPLETE | `phase0/P0-02_BUILD_ARCHITECTURE_GATES.md` + target/CI/release matrix |
 | P0-03 | CUDA kernel and translation-unit catalogue | COMPLETE | Inventory + shared, Qwen4Exp, other-model and device-header/support-target maps |
 | P0-04 | Blackwell-only instruction/API dependencies | PARTIAL | `phase0/P0-04_BLACKWELL_FEATURE_DEPENDENCIES.md` |
-| P0-05 | Quantization and weight-format contracts | NOT_STARTED | `phase0/P0-05_QUANTIZATION_FORMAT_MATRIX.md` |
-| P0-06 | Attention, sequence, and KV-cache map | NOT_STARTED | `phase0/P0-06_ATTENTION_KV_SEQUENCE_MAP.md` |
-| P0-07 | MoE routing and expert execution map | NOT_STARTED | `phase0/P0-07_MOE_EXPERT_EXECUTION_MAP.md` |
-| P0-08 | Memory hierarchy and transfer inventory | NOT_STARTED | `phase0/P0-08_MEMORY_TRANSFER_INVENTORY.md` |
-| P0-09 | Model-to-kernel compatibility matrix | NOT_STARTED | `phase0/P0-09_MODEL_KERNEL_COMPATIBILITY.md` |
-| P0-10 | Test, accuracy, and performance baseline | NOT_STARTED | `phase0/P0-10_VALIDATION_BASELINE.md` |
+| P0-05 | Quantization and weight-format contracts | IN_PROGRESS | `phase0/P0-05_QUANTIZATION_FORMAT_MATRIX.md` |
+| P0-06 | Attention, sequence, and KV-cache map | IN_PROGRESS | `phase0/P0-06_ATTENTION_KV_SEQUENCE_MAP.md` |
+| P0-07 | MoE routing and expert execution map | IN_PROGRESS | `phase0/P0-07_MOE_EXPERT_EXECUTION_MAP.md` |
+| P0-08 | Memory hierarchy and transfer inventory | IN_PROGRESS | `phase0/P0-08_MEMORY_TRANSFER_INVENTORY.md` |
+| P0-09 | Model-to-kernel compatibility matrix | IN_PROGRESS | `phase0/P0-09_MODEL_KERNEL_COMPATIBILITY.md` |
+| P0-10 | Test, accuracy, and performance baseline | IN_PROGRESS | `phase0/P0-10_VALIDATION_BASELINE.md` |
 | P0-11 | Dependency graph, risk register, exit review | NOT_STARTED | `phase0/P0-11_PHASE0_SYNTHESIS_AND_EXIT_REVIEW.md` |
 
-P0-02 and P0-03 are COMPLETE. P0-03 inventories all tracked CUDA translation units and device headers, maps their build ownership and separates production, test and tool paths. P0-04 remains PARTIAL and owns exact hardware-feature/guard compatibility analysis.
+P0-01, P0-02 and P0-03 are COMPLETE. P0-03 inventories all tracked CUDA translation units and device headers, maps their build ownership and separates production, test and tool paths. P0-04 remains PARTIAL. P0-05 through P0-10 now have working technical drafts; none is marked COMPLETE until its remaining source evidence and explicit exit conditions are closed.
 
 ## 3. Detailed work packages
 
@@ -304,3 +304,49 @@ Phase 0 may be recommended complete only when the P0-11 review includes:
 - Explicit statement that no implementation has been performed.
 
 A Phase 0 completion recommendation is not permission to implement Phase 1.
+
+
+## 8. Development-start handoff snapshot
+
+This section records the current handoff state after the first consolidated subsystem-document pass. The detailed implementation sequence is in `PHASE_1_IMPLEMENTATION_BLUEPRINT.md`; this snapshot does not replace the individual P0 evidence reports.
+
+### 8.1 Decisions already established
+
+- SM89 means a primary Ada GPU target, not `PEER_ADA`.
+- Preserve the existing SM120/SM121 target and runtime behavior.
+- First acceptance model: Qwen4-35B-A3B (`qwen4exp`, `kA3b`), text-only, one GPU, one slot, ordinary decode.
+- Qwen3.8-Flash-Next (`kFlash`) is secondary; its model shape and pack evidence cannot be transferred to A3B.
+- The standard A3B NVFP4 expert pack is in scope. Prefill uses the SM89 MMQ candidate; decode uses the A3B generic grouped NVFP4/Q8_1/DP4A candidate.
+- Direct Blackwell block-scaled FP4 MMA, TMA, clusters and DSM are not valid SM89 instructions/APIs and must be excluded from Ada dispatch.
+- MTP/DFlash2, vision/video, multi-GPU peer and very-long-context acceptance remain separate gates.
+
+### 8.2 Critical blockers / unresolved mandatory work
+
+| Area | Current evidence | Remaining work |
+|---|---|---|
+| Build / primary device selection | Current primary allowlist is SM120/SM121; PEER_ADA is separate | Design primary SM89 build selection and runtime device policy without touching the Blackwell lane |
+| NVFP4 prefill | MMQ source supports NVFP4 and CC 8.9; direct FP4 selector lacks visible capability term | Document exact selector callsites, then add capability gate only in authorized implementation |
+| NVFP4 decode | A3B 2048×512 generic grouped DP4A route is source-confirmed | Prove SM89 code generation, no incompatible body instantiation, and physical numerical parity |
+| Dense INT8 | SM90-only Dense TC paths and alternate dense-SK/W8A8 candidates mapped | Close every A3B projection callsite and prove a shape-correct Ada alternative |
+| HC FP8 / HC8 | Cluster/DSM and TMA-specialized kernels identified | Complete A3B-specific block-local/non-TMA path and publication/synchronization contract |
+| QSA | QSA middle projection has SM90+ TMA path; sparse selection and KV chain mapped | Close all A3B caller fallbacks and exact attention/selector shapes |
+| GDN | SM90 fused middle chain and cluster recurrence variants identified; split candidates exist | Prove each unfused stage and A3B state progression on Ada |
+| KV / PLE | FP16/INT8 KV and IQ4_NL PLE pack intent documented | Close lifecycle, loaders, storage movement, correctness and capacity path |
+| Memory / serving | VRAM, pinned host, CPU, SSD and optional peer tiers documented | Trace exact residency planner inputs; no estimated 24GB fit or performance claim |
+| CI / validation | Hosted CI is not a physical SM89 GPU test | Freeze a reproducible SM89 device gate and preserve SM120/SM121 regression |
+
+### 8.3 Phase 1 entry sequence
+
+1. Freeze source baseline and classify all targets by architecture.
+2. Specify a single runtime capability boundary (primary device vs peer device).
+3. Implement and parity-test Ada fallback kernels before model-level activation.
+4. Validate A3B pack formats and loader contracts, keeping NVFP4 expert blobs unchanged.
+5. Complete QSA/GDN/HC/KV and dense projections.
+6. Complete NVFP4 decode and expert tier lifecycle.
+7. Bring up one-GPU, one-slot text serving.
+8. Run correctness, sanitizer, quality, memory and performance acceptance; verify SM120/SM121 non-regression.
+9. Only then consider Flash-Next, drafting, vision/video or Blackwell-specific FP4 acceleration.
+
+### 8.4 Source/evidence boundary
+
+All new kernel-path conclusions in this handoff refer to source baseline `03e897d4d5534075733607eddce2e04832d4c213`. Source-level route availability is not runtime validation. No C/C++/CUDA, CMake, workflow, packaging, model or runtime file was changed. No configure/build/test/benchmark/sanitizer/inference command was run. P0-11 remains open until the remaining blocker matrix and exit review are completed.
