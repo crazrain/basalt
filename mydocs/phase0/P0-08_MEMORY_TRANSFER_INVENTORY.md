@@ -120,6 +120,62 @@ These figures exclude indexer pooled-key state, tails/dead rows, page tables, po
 - For 1M context, the pinned host mirror's K/V lower bound is also 20 GiB FP16 or 10.3125 GiB INT8 across all 10 QSA layers. Include it in host RAM accounting alongside the CPU expert pool, model backing, PLE RAM mode and OS/runtime allocations.
 - “Streaming is source-implemented” does not mean 1M context is feasible: PCIe throughput, pinning limits, indexer state, scratch and full model weights remain to be measured.
 
+
+## 4.2 A3B expert-cache sizing, RAM planner and required serving profile
+
+### Profile identity and release prerequisite
+
+- cli::profile_key(meta) reads general.architecture, <arch>.block_count and <arch>.expert_count from GGUF metadata and returns <arch>-<layers>x<experts>.
+- The A3B adapter documents the qwen4exp architecture. Its 40 layers / 256 routed experts therefore map to qwen4exp-40x256.
+- The repository contains data/profiles/qwen4exp-40x256.prof (Git blob 319e7dee09949cf16ede1e91b213bda7b8eebb56b). The release packager's TREES includes the complete data/profiles directory, so the matching profile is part of the package input.
+- qfn_run.cpp resolves data/profiles/<profile_key>.prof when no explicit --expert-profile is given. For --serve, absence of the profile is fatal: serving's verifier assumes the VRAM expert tier has a known ranking.
+- shipped_profiles(key) currently declares a mandatory shipped-profile list only for qwen4exp-48x512; the A3B profile is instead found through the generic direct path. Keep a packaging test that confirms the A3B file is present in every release archive and that startup resolves this exact filename. Do not misclassify the absence from the shipped_profiles() required-list as absence of the A3B profile file.
+
+**Release acceptance input:** data/profiles/qwen4exp-40x256.prof must survive tools/package_release.py unchanged and be available beneath the installed root's data/profiles/ directory. A serve-start smoke test after implementation must verify profile selection and the parsed (n_layers=40, n_expert=256) geometry.
+
+### Automatic VRAM expert-cache formula
+
+The current cache_size.cpp does not reserve a fixed percentage of the GPU. It measures current free VRAM after prior model allocations and a cuBLAS handle preparation step, then divides the remaining budget by the expert-slot stride:
+
+expert_slots = floor((free_vram - reserved_vram) / cache_slot_bytes)
+
+- cache_slot_bytes is the maximum expert blob size; when a profile is present it is rounded up to 256-byte alignment so profile placement and actual slot stride agree.
+- The reserve includes the configured --vram-reserve/runtime floor, prompt scratch (when not borrowing cache slots), draft head/logit binding, late verifier-window allocations, lazily loaded kernels and batch graph room.
+- The current default late-room allowances include 96 MiB for lazily loaded kernels and 24 MiB for one session's solo/batch windows. Batch windows add approximately 6 MiB per row above the verify segment threshold; graph capture room is reserved separately. These are current source-policy constants, not a promised fixed total for A3B.
+- When mapped CPU experts are enabled, the planner allocates a temporary 1 GiB mapped-host probe to measure the device-memory cost of pinned/mapped expert RAM, then estimates the VRAM penalty for the expert complement that remains outside the GPU cache.
+- The cache logs its measured free VRAM, reserve, any raised floor, additional late allocations and resulting slot count. These fields are required evidence for the 24 GB RTX 4090 run.
+
+### Automatic host RAM / resident expert tier
+
+load/resident_plan.cpp constructs the RAM plan from container-aware memory readings:
+
+- ram_total = total_physical_memory().
+- If resident pinning is enabled, ram_available = pinnable_memory(); otherwise it uses available_memory().
+- The usable floor is computed after ram_tier_room() reserves the maximum of the requested resident_headroom and the system plan reserve, plus pinned-memory tracking bytes for the host load plan.
+- The planner also considers the expert complement outside the VRAM cache, cache-lent slots and swap spares, file-read cache, peer-exclusive state, CPU topology, P/E core layout, worker count and cgroup CPU quota.
+- Therefore the stated 96 GB system RAM is not all available for experts. Do not derive resident CPU expert capacity as “96 GB - model bytes”; record the planner inputs, its computed floor, allocated pool bytes and OS/container availability.
+
+### A3B PLE reader sizing (do not reuse the generic 90-byte comment)
+
+The model-specific shape and the actual row format give a precise PLE reader cache budget:
+
+- A3B n_embd=2048; PLE row width is n_embd/16 = 128 values.
+- The standard table is IQ4_NL. PleTable::open derives IQ4_NL row bytes as (head_dim/32) * 18; for A3B this is (128/32)*18 = 72 bytes per row.
+- Qwen4Exp option defaults are ple_row_cache = 1<<20 rows and ple_inflight = 256 I/O requests. The generic PleIoOptions default also sets a 1,048,576-row cache. The generic header's “90 B/row” comment is a different 160-wide shape and must not be used for A3B.
+- At 72 bytes/row, a 1,048,576-row Direct-reader cache has a nominal payload capacity of 72 MiB (excluding cache indexing/alignment/allocator overhead). This is the row cache, not the full PLE table.
+- The full standard IQ4_NL table size is ple_rows_from_GGUF * 72 bytes. Use the actual per_layer_token_embd.weight tensor's shape[1] from the A3B artifact to calculate it; no total is claimed from the generic source shape.
+- Direct mode does not retain the entire table in process RAM: it opens a bounded PleReader against the source file and fills the row cache. RAM mode stages/locks the full table using the RAM-backed reader, so its cost is the complete table size plus alignment/reader metadata.
+- The converter guide documents a Q8_0 PLE splice as an alternative pack: Q8_0 rows are (128/32)*34 = 136 bytes, versus 72 bytes for IQ4_NL, and the guide records approximately 20.3 GiB for that Q8_0 table in --ple-io ram. This is a separate non-default artifact path and is not the standard A3B IQ4_NL memory requirement.
+
+### Required measurements (add to the existing P0-08 budget record)
+
+- Record the actual A3B PLE n_rows, row format, 72-byte row stride, Direct cache rows/bytes, actual Direct cache occupancy, SSD read bytes and latency, and RAM mode full-table committed/locked bytes.
+- Record the profile key, profile file path/hash, profile ranking size, and package archive presence.
+- Record every cache-sizing input: measured free_vram, total_vram, cache_slot_bytes, expert_total_bytes, prefill_mib, mtp_bind, late_room, vram_floor_mib, user reserve, mapped-host probe penalty and final expert slots.
+- Record RAM planner ram_total, ram_available, resident_headroom, ram_reserve, pin_tracking_bytes, expert complement, file cache, swap-spare bytes, resulting pool bytes and the amount held back for OS/container headroom.
+- Do not mark a 24 GB / 96 GB configuration usable from formulas alone. The implementation run must collect the actual basalt serve allocation report and peak resident data.
+
+
 ## 5. Initial operating sequence
 
 1. Begin with one visible GPU and one serving slot. This isolates primary SM89 from peer behavior and avoids conflating two-device scheduling.
