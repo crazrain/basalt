@@ -158,8 +158,8 @@ add_library(model_qwen4exp_prefill STATIC src/models/qwen4exp/prefill/gemm.cu sr
   src/models/qwen4exp/prefill/combine.cpp
   src/models/qwen4exp/prefill/handoff.cpp)
 if(BASALT_ADA_MAIN)
-# Ada: the FP4 fused experts are sm_120a; these route / refuse (the FP8 W8A8 product is kernels' own Ada mma)
-target_sources(model_qwen4exp_prefill PRIVATE ${CMAKE_SOURCE_DIR}/src/prefill/moe_fp4_ada.cpp)
+# Ada: the FP4 fused experts and the FP8 dense projections are sm_120a; these route / refuse
+target_sources(model_qwen4exp_prefill PRIVATE ${CMAKE_SOURCE_DIR}/src/prefill/moe_fp4_ada.cpp ${CMAKE_SOURCE_DIR}/src/prefill/fp8_gemm_ada.cpp)
 endif()
 target_include_directories(model_qwen4exp_prefill PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
 target_link_libraries(model_qwen4exp_prefill PUBLIC model_qwen4exp_engine ${_gpu_blas_target} CUDA::cublasLt ${_gpu_runtime_target})
