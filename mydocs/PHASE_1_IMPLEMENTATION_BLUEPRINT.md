@@ -79,13 +79,14 @@ Implement in this order:
 1. Reuse existing ordinary-CTA / SM80+ paths when their exact layout and geometry cover A3B.
 2. Make the prompt GDN chunk kernel Ada-safe: replace/guard its SM90-only `fence.mbarrier_init.release.cluster` using a validated CTA-local mbarrier initialization/order sequence; separately route all decode and segmented recurrence callers to the split kernels. Verify state ordering and capture behavior.
 3. Route Qwen NVFP4 prefill to MMQ on SM89; block direct block-scaled FP4 selection.
-4. Use the A3B 2048×512 generic `native_expert_grouped` NVFP4 decode route (Q8_1 + DP4A); audit all writers of `DecMoe::vram` and guard any alternate `dec_moe_vram` mode against SM89.
-5. Replace Dense TC's SM90-only A3B entrypoints with an Ada-compatible dense-SK/INT8 route where it covers the exact shape; implement missing variants only where no existing path covers it.
-6. Keep A3B QSA on its regular 2048-wide `dense_proj` route (the `qsa_qproj_half` TMA gate is `N==2560`); separately track Flash-Next's 2560-wide path.
-7. Keep the Qwen fused GDN middle-chain disabled on Ada; route every ordinary and segmented recurrence call through split kernels because current wrappers still select cluster RecK/SegK.
-8. Add an Ada standard-E4M3 FP8 MMA implementation for A3B HC FP8; the current T=1 stream path avoids TMA but uses block-scaled MXFP8 MMA.
-9. Keep HC8 cluster operations behind a separate capability gate; only port a block-local HC8 algorithm if the selected pack/fallback requires it.
-10. Audit sampler, expert tile and other shared paths for architecture-specific launch dependencies.
+4. Split the W8A8 head's T<=8 DP4A GEMV into an Ada-compilable object; the current `prefill_i8` target contains a TMA GEMM and is explicitly Blackwell A-variant. Define the SM89 T>8 verifier-window fallback/defer boundary.
+5. Use the A3B 2048×512 generic `native_expert_grouped` NVFP4 decode route (Q8_1 + DP4A); audit all writers of `DecMoe::vram` and guard any alternate `dec_moe_vram` mode against SM89.
+6. Replace Dense TC's SM90-only A3B entrypoints with an Ada-compatible dense-SK/INT8 route where it covers the exact shape; implement missing variants only where no existing path covers it.
+7. Keep A3B QSA on its regular 2048-wide `dense_proj` route (the `qsa_qproj_half` TMA gate is `N==2560`); separately track Flash-Next's 2560-wide path.
+8. Keep the Qwen fused GDN middle-chain disabled on Ada; route every ordinary and segmented recurrence call through split kernels because current wrappers still select cluster RecK/SegK.
+9. Add an Ada standard-E4M3 FP8 MMA implementation for A3B HC FP8; the current T=1 stream path avoids TMA but uses block-scaled MXFP8 MMA.
+10. Keep HC8 cluster operations behind a separate capability gate; only port a block-local HC8 algorithm if the selected pack/fallback requires it.
+11. Audit sampler, expert tile and other shared paths for architecture-specific launch dependencies.
 
 **Acceptance:** each fallback has kernel-level parity, resource/occupancy evidence and an explicit runtime dispatch test. No mandatory A3B call site can reach a Blackwell-only device body.
 
@@ -97,7 +98,10 @@ Implement in this order:
 Tasks:
 - Load standard A3B Basalt file without rewriting NVFP4 expert blobs.
 - Validate native expert offsets, dimensions, scale tails and expert counts.
-- Validate dense INT8, HC FP8, PLE IQ4_NL, head INT8 and Q8_0 embedding sections.
+- Validate dense INT8, HC FP8, PLE IQ4_NL, `head_i8` and Q8_0 embedding sections.
+- Verify PLE's A3B active row width (`n_embd/16=128`), side-table metadata and Direct/RAM reader setup. The default prompt path is host `gather_rows` → FP32 staging → async H2D ping-pong; do not treat `ple_dev_gather` as the default caller without a separate call-site proof.
+- Verify `NativeEmbed` Q8_0 mapped-host allocation, device alias, optional hot rows and full-VRAM fallback; record the chosen mode and memory cost.
+- Keep `head_i8` codes/scales unchanged; the Ada execution object and T>8 window policy are handled by PH1-13.
 - Keep MTP/DFlash2 and vision tensors loadable but do not require execution for the first text gate.
 - Ensure all conversion/loader assumptions use A3B metadata and do not inherit Flash-Next geometry.
 
@@ -189,6 +193,8 @@ PH1-03 Core Ada alternatives
            |
        PH1-06 Decode MoE/residency
            |
+       PH1-13 W8A8 head Ada target split
+           |
        PH1-07 Single-GPU text serving
            |
        PH1-08 Accuracy/sanitizer/performance/SM120+121 regression
@@ -204,6 +210,7 @@ Actual kernel tasks may be developed in small independent commits, but acceptanc
 |---|---|---|---|
 | SM89 primary is mistaken for peer Ada | Critical | P0-02 root and GPU-select gates | Independent primary arch lane and runtime predicate |
 | A3B prefill selects native FP4 on SM89 | Critical | `experts.hpp` and `moe_fp4.cu` | Explicit capability gate; route to MMQ |
+| A3B `head_i8` links Blackwell-only `prefill_i8` library | Critical | T<=8 uses DP4A GEMV, but TU contains TMA/mbarrier.cluster and target is 120a/121a-only | Split/guard the GEMV into an Ada target; set T>8 policy |
 | Decode MoE alternate TMA mode is reached on Ada | Critical | `DecMoe::vram` defaults to -1; A3B `n_ff=512` bypasses 640-wide glue; generic grouped route is selected | Audit all field writers; keep A3B grouped route and reject TMA mode on SM89 |
 | Dense TC projection misses the dense-SK shape gate | High | `dense_tc()` uses `dense_sk()` only when the A3B INT8-row predicate passes; qsa half projection is not selected at N=2048 | Enumerate all A3B output shapes/alignment; prohibit SM90-only fallthrough |
 | GDN normal/segmented recurrence selects cluster template | Critical | `dec_gdn_rec()` / `dec_gdn_rec_seg()` still use RecK/SegK; split APIs exist | Make SM89 dispatch use split APIs for every A3B mode |
@@ -223,6 +230,8 @@ The initial port is usable only when all of the following are true:
 - Qwen4-35B-A3B standard NVFP4 Basalt pack loads without converting routed expert weights.
 - SM89 is selected as a primary GPU by a documented build and runtime path, independently of `PEER_ADA`.
 - Prefill uses the Ada-safe NVFP4 MMQ path.
+- The standard `head_i8` output head uses an SM89-built DP4A GEMV path for ordinary T=1 decode; no TMA GEMM is launched on Ada.
+- PLE Direct/RAM and mapped-host Q8_0 embedding preserve their standard pack formats and pass row-identity/state validation.
 - Decode uses the A3B `native_expert_grouped` NVFP4/Q8_1/DP4A path with parity evidence; CPU fallback remains enabled and its contribution is reported.
 - QSA, GDN, HC, PLE, KV, dense projection, embedding, head and sampling paths needed for text inference are Ada-safe.
 - One-GPU one-slot text serving completes end-to-end.
