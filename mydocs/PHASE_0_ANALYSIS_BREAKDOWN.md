@@ -54,7 +54,7 @@ Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_RE
 | P0-08 | Memory hierarchy and transfer inventory | IN_PROGRESS | `phase0/P0-08_MEMORY_TRANSFER_INVENTORY.md` |
 | P0-09 | Model-to-kernel compatibility matrix | IN_PROGRESS | `phase0/P0-09_MODEL_KERNEL_COMPATIBILITY.md` |
 | P0-10 | Test, accuracy, and performance baseline | IN_PROGRESS | `phase0/P0-10_VALIDATION_BASELINE.md` |
-| P0-11 | Dependency graph, risk register, exit review | NOT_STARTED | `phase0/P0-11_PHASE0_SYNTHESIS_AND_EXIT_REVIEW.md` |
+| P0-11 | Dependency graph, risk register, exit review | IN_PROGRESS | `phase0/P0-11_PHASE0_SYNTHESIS_AND_EXIT_REVIEW.md` |
 
 P0-01, P0-02 and P0-03 are COMPLETE. P0-03 inventories all tracked CUDA translation units and device headers, maps their build ownership and separates production, test and tool paths. P0-04 remains PARTIAL. P0-05 through P0-10 now have working technical drafts; none is marked COMPLETE until its remaining source evidence and explicit exit conditions are closed.
 
@@ -135,7 +135,7 @@ For every hit, record:
 
 Exit condition: every identified Blackwell dependency has a documented SM89 disposition or remains an explicit blocker.
 
-Latest investigation batch (see P0-04 report §§3.9–3.11): added Qwen QSA middle-projection and GDN middle-chain analysis, plus GLM KDA and sparse-MLA call-path review. QSA projection is a confirmed SM90-only kernel with an unresolved caller-level fallback; GDN middle-chain has a confirmed SM90-only fused kernel and an initialization-time unfused fallback whose full SM89 safety remains unresolved. GLM KDA and sparse MLA wrappers are likely Ada-friendly ordinary-CTA paths, pending shared-kernel and runtime validation. P0-04 remains PARTIAL until the remaining model, format, loader, dispatch and fallback contracts are closed.
+Latest A3B-focused investigation (see P0-04 §§3.14–3.19): the 2048-wide QSA half-query TMA branch is not selected by A3B; standard HC FP8 does select a non-TMA stream kernel but its MMA is block-scaled MXFP8; GDN decode needs explicit split recurrence dispatch; and the separate prompt GDN chunk kernel contains `fence.mbarrier_init.release.cluster` on its mandatory path. The latter is a distinct SM90-only PTX dependency and must be resolved independently from decode recurrence. Dense INT8 has a source-confirmed Q8_1/DP4A Dense-SK candidate when all A3B tensors use the published `dense_i8` section. P0-04 remains PARTIAL until the remaining model, format, loader, dispatch and fallback contracts are closed.
 
 ### P0-05 — Quantization and weight-format contracts
 **Purpose:** Separate file-format compatibility from kernel/hardware compatibility.
@@ -330,7 +330,7 @@ This section records the current handoff state after the first consolidated subs
 | Dense INT8 | SM90-only Dense TC paths and alternate dense-SK/W8A8 candidates mapped | Close every A3B projection callsite and prove a shape-correct Ada alternative |
 | HC FP8 / HC8 | Cluster/DSM and TMA-specialized kernels identified | Complete A3B-specific block-local/non-TMA path and publication/synchronization contract |
 | QSA | QSA middle projection has SM90+ TMA path; sparse selection and KV chain mapped | Close all A3B caller fallbacks and exact attention/selector shapes |
-| GDN | SM90 fused middle chain and cluster recurrence variants identified; split candidates exist | Prove each unfused stage and A3B state progression on Ada |
+| GDN | A3B prompt chunk kernel has an SM90-only cluster-scope mbarrier-init fence; decode wrappers select cluster RecK/SegK below SM90 although split APIs exist | Verify a CTA-local prompt barrier-ordering alternative; route every decode/verify branch to split recurrence and prove both state paths |
 | KV / PLE | FP16/INT8 KV and IQ4_NL PLE pack intent documented | Close lifecycle, loaders, storage movement, correctness and capacity path |
 | Memory / serving | VRAM, pinned host, CPU, SSD and optional peer tiers documented | Trace exact residency planner inputs; no estimated 24GB fit or performance claim |
 | CI / validation | Hosted CI is not a physical SM89 GPU test | Freeze a reproducible SM89 device gate and preserve SM120/SM121 regression |
