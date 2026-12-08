@@ -498,3 +498,17 @@ Official architecture references:
 - **Test gap:** existing `qsa_prompt_attn_parity.cpp` checks the per-query batch kernel, not the union kernel, split-D route or resource-refusal fallback.
 - **Implication:** the union path is a strong Ada candidate, but the active A3B prefill branch, output and fallback behavior need direct parity coverage before the QSA subsystem is accepted.
 
+
+
+## 3.17 Unconditional Cluster/DSM kernel definitions in primary-inherited CUDA targets
+
+- **Status:** CONFIRMED source dependency; actual SM89 ptxas result awaits an authorized build.
+- **Sources:** `src/kernels/cuda/dense_ops.cu:392-403,490-506,1050-1073`; `src/models/qwen4exp/kernels/hc8_gr.cu:160-195,195-235`; P0-02 target matrix; P0-03 shared and Qwen4Exp target maps.
+- **Observed shared kernel:** `dense_ops.cu` declares `gdn_gating_proj_kernel` with `__cluster_dims__(1,1,8)`. It uses `cg::this_cluster`, `cluster.sync()` and `cluster.map_shared_rank`. The exported wrappers launch a Z grid of eight blocks. No `__CUDA_ARCH__ >= 900` guard was found around the kernel body or wrapper in the inspected source.
+- **Observed Qwen4Exp kernel:** `hc8_gr.cu` declares `hc8_down_kernel` with `__cluster_dims__(MAX_HC,1,1)`, and uses cluster synchronization/DSM. No SM90 compile guard was found around the kernel definition.
+- **Target ownership:** `dense_ops.cu` is in the shared `kernels` target that inherits the primary architecture; `hc8_gr.cu` is in `model_qwen4exp_kernels`, which also inherits the primary architecture. Neither TU can be omitted from a complete A3B SM89 build merely because the current first-pack dispatch avoids the function.
+- **Architecture rule:** NVIDIA documents compile-time `__cluster_dims__` and the Thread Block Cluster/DSM facility as CC 9.0+ features.
+- **A3B call status:** the traced A3B GDN prompt/decode callsites do not use `gdn_gating_proj()`. The standard HC FP8 route is selected ahead of HC8; HC8 remains an alternate/fallback kernel, not the first-pack compute requirement.
+- **Implication:** isolate/guard both kernel definitions for SM89 compilation. Separately classify all exported callers; runtime non-selection alone is not a build solution. Keep the Blackwell implementations available in their existing architecture lane.
+- **Audit remainder:** this pass found these two unguarded production `__cluster_dims__` definitions in the inspected shared and Qwen4Exp TUs. A repository-wide exhaustive audit of all cluster/DSM/mbarrier symbols remains part of PH1-16; do not claim the complete source tree is closed from this sample alone.
+
