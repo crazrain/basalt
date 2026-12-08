@@ -174,3 +174,41 @@ This report is deliberately **PARTIAL**. The following work remains before P0-04
 6. Link the final feature results into P0-05 quantization, P0-06 attention/KV, P0-07 MoE, P0-08 memory and P0-09 model compatibility.
 
 No C/C++/CUDA source, CMake, workflow, model artifact or runtime behavior was changed. No configure, build, test, benchmark or inference operation was run for current Basalt during this investigation.
+
+## 3.9 Qwen4Exp QSA projection and middle-chain fusion
+
+This pass adds two Qwen4Exp execution paths that were not sufficiently represented in the earlier feature matrix.
+
+| Path | Source evidence | Dispatch / fallback finding | SM89 classification |
+|---|---|---|---|
+| QSA half-query projection | `src/models/qwen4exp/kernels/qsa_mid.cu:16-120,132-208`, SHA `df947d45b308a7fc31e65453679b0540b12641fd` | `qproj_half_kernel` executes `qproj_half_block` only for `__CUDA_ARCH__ >= 900`, and explicitly traps on lower device images. The block uses TMA bulk copies, mbarriers and cluster-scope mbarrier initialization fence. `qsa_qproj_half_supported` checks dense-TC support, type, shape, alignment, SM count and tile sizing, but does not query compute capability. The public launcher calls that predicate and then launches the kernel. | **CONFIRMED kernel incompatibility and dispatch gap.** An SM89 image cannot execute this kernel body safely if the caller selects it. The remaining caller-side selection and non-QSA projection alternative must be mapped before deciding whether this blocks an entire QSA configuration or only this optional fused optimization. |
+| Qwen GDN middle-chain fusion | `src/models/qwen4exp/kernels/mid_chain.cu:102-104`, SHA `2ee512c8428138663ecb0714faeb6dba11cd5c5e`; host init at lines 645-680 | `k_mid` has its entire device implementation inside an SM90+ compile guard and has no lower-architecture body in the inspected definition. Its implementation uses TMA tensor maps, bulk global-to-shared copies and mbarriers. However, `mid_chain_init` first checks `hc_fused_supported()`, SM count and opt-in shared-memory capacity; on a rejected device it leaves the fused path disabled and logs that unfused kernels run. The exact SM89 behavior of `hc_fused_supported()` and all unfused GDN kernels remains to be traced. | **CONFIRMED SM90-only fused kernel; fallback candidate exists, runtime safety UNRESOLVED.** Do not treat the init fallback message as proof that every unfused GDN stage is SM89-compatible. |
+| Qwen middle-chain support predicate | Same `mid_chain.cu`, lines 691-749 | `mid_chain_supported` depends on per-device init state and argument/shape checks. It does not independently test architecture. The init-time `hc_fused_supported()` gate is therefore a critical part of its safety contract. If future changes bypass init or make that gate broader, the SM90-only kernel could become selectable. | **UNRESOLVED integration contract.** Phase 1 must make architecture eligibility explicit at the public dispatch boundary, not rely on incidental initialization side effects. |
+
+The QSA middle projection is structurally related to the Dense TC implementation, but it is a distinct launcher and should be tracked as its own call path. The fact that `launch_pdl` has a pre-SM90 ordinary-launch fallback does not make the QSA kernel itself compatible: its TMA/mbarrier body is separately guarded and traps below SM90.
+
+## 3.10 GLM-5.3-Flash KDA and sparse MLA: ordinary-CTA paths
+
+The GLM KDA and sparse MLA kernels were inspected directly rather than inferred from model naming or their mathematical algorithms.
+
+| Path | Source evidence | Observed implementation | SM89 classification |
+|---|---|---|---|
+| KDA single-step recurrence | `src/models/glm5next/kernels/kda.cu:1-58,140-155`, SHA `8ef092586a60b4a0308d80b9ac1e74e7d771711f` | One ordinary CTA per head; uses shared memory, `__syncthreads`, scalar FP32 accumulation and FMA. No TMA, Cluster, DSM, or SM90-only instruction found in this translation unit. | **LIKELY Ada-friendly.** The kernel uses ordinary CUDA primitives and no observed SM90-only facility. |
+| KDA multi-row scan | Same file, lines 60-139, 158-173 | Ordinary CTA scan kernel with shared-memory vectors and block barriers. Host dispatch specializes head dimensions 16/32/64/128 and launches a conventional grid. | **LIKELY Ada-friendly.** The supported GLM head dimension (128) has a concrete specialization. Correctness and resource behavior still require SM89 execution tests. |
+| Sparse MLA attention | `src/models/glm5next/kernels/mla_sparse.cu:1-145`, SHA `05a419dab9c355af17c1e8b9444460f6cd699cb8` | Chunked attention delegates to shared `basalt::kernels::mqa::chunk`, followed by an ordinary CTA merge kernel. No TMA, Cluster, DSM or explicit SM90-only instruction appears in the GLM wrapper. | **LIKELY Ada-friendly at the GLM wrapper level.** The shared `mqa_chunk` implementation and its instantiated device instructions must also be checked before marking the complete path CONFIRMED. |
+
+GLM's `forward.cpp` calls `kda_scan` for multi-token windows and `kda_step` for single-token decode; sparse MLA is called through `mla_sparse`. These are concrete runtime callsites, not merely unused kernel definitions. The GLM path therefore appears to offer a substantial amount of ordinary-CTA code that can be retained for Ada. This finding does not cover every GLM projection, quantized GEMM, prefill or shared-kernel dependency.
+
+## 3.11 Consolidated findings from this investigation batch
+
+| Subsystem | New finding | Confidence | Remaining dependency |
+|---|---|---|---|
+| Qwen QSA middle projection | SM90-only TMA/mbarrier kernel selected through a predicate with no visible capability check | CONFIRMED | Trace all callers and determine the non-fused projection route |
+| Qwen GDN middle-chain | SM90-only persistent fused kernel; init has an unfused fallback gate | CONFIRMED kernel boundary; UNRESOLVED fallback | Trace `hc_fused_supported()`, GDN callsites and all unfused kernels |
+| GLM KDA | Ordinary CTA/shared-memory implementation | LIKELY Ada-friendly | Validate shared dependencies and runtime parity |
+| GLM sparse MLA | Ordinary CTA chunk/merge wrapper over shared MQA chunk | LIKELY Ada-friendly | Inspect instantiated shared MQA kernel implementation and launch limits |
+
+### Investigation boundary
+
+This batch was source inspection only. No source files, CMake files, build settings, workflows, model weights, runtime settings or tests were changed. No configure, compile, test, benchmark, sanitizer or inference command was run. The findings are tied to the source baseline recorded at the top of this report and must be revalidated against the exact implementation commit when Phase 1 is authorized.
+
