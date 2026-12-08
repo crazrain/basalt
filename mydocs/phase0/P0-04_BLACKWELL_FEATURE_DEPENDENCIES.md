@@ -558,3 +558,42 @@ The inventory is not declared exhaustive until PH1-16's repository-wide scan cov
 - **Actual A3B calls:** ordinary generation is fixed T=1 through `NativeHead::run`; verifier passes its actual window size to the same `w8a8_head` wrapper.
 - **Implication:** split the DP4A GEMV implementation and minimum plane/scale helpers into an Ada-capable target (or isolate TMA code behind correct architecture guards). Provide an SM89 wrapper for T≤8 and an explicit T>8 reject/chunk policy. Keep the existing Blackwell A-variant library for full TMA GEMM.
 - **Validation gap:** existing `i8_gemm_epilogue_test` links `prefill_i8` and exercises both GEMV and TMA windows. It does not demonstrate that a separately built Ada GEMV object exists. Add a dedicated SM89 GEMV test target and preserve the existing Blackwell test.
+
+
+## F04-A3B-11 — Standard A3B prompt dense INT8 is TMA above eight tokens
+
+- **Status:** CONFIRMED mandatory SM89 prompt-path gap.
+- **Sources:** `docs/model-file/qwen4-35b-a3b.md:1-48`; `src/models/qwen4exp/load/qfn_run.cpp:118-132`; `src/models/qwen4exp/prefill/projection.cpp:31-63`; `src/models/qwen4exp/prefill/gemm.cu:528-543`; `src/models/qwen4exp/prefill/shared_expert.cpp:11-24`; `src/prefill/i8_gemm.cu:108-121,185-197,315-332,651-689`; root `CMakeLists.txt:2518-2523`.
+- **Pack contract:** the standard A3B `dense_i8` section is the only copy of every dense layer projection, including attention, GDN, QSA and shared expert. It stores INT8 codes `[out][in]` plus one FP32 scale per output row; prompt and decode both read it.
+- **Prompt caller:** `qfn_run.cpp` sets `native_dense=false` for the standard pack when `attn_output.weight` and `ssm_out.weight` are present. `prefill/projection.cpp::dense_proj` then uses `Gemm::i8_multi`; this quantizes activations into an INT8 plane and calls `prefill::i8::gemm_segmented`. Shared-expert prefill uses the same projection path for gate/up and down.
+- **Kernel dispatch:** `gemm_segmented` uses `gemv_segmented` / `gemv_kernel<T>` with `__dp4a` for up to eight tokens. More than eight tokens select the tiled TMA INT8 GEMM.
+- **Build boundary:** the same `src/prefill/i8_gemm.cu` translation unit contains both DP4A GEMV and the TMA GEMM, whose body uses tensor maps, TMA loads, mbarriers and `fence.mbarrier_init.release.cluster`. Root CMake builds the entire `prefill_i8` object with `BASALT_CUDA_ARCH_A` (120a/121a), not as an SM89 object.
+- **Important separation:** a short-window host branch choosing DP4A does not make that code object available to the Ada build. Decode's `dense_sk()` is not a prompt substitute: it consumes Q8_1 activations, only covers K=2048/4096, and does not preserve the prompt plane/scale/epilogue contract; the shared-expert down path may have K=512.
+- **Implication:** the standard A3B prompt path requires a separately built Ada INT8 implementation. A correctness-first option is to extract <=8-token DP4A GEMV and chunk longer prompts into <=8-token windows. The expected throughput option is an Ada tiled INT8 MMA kernel with CTA-local `cp.async`; both must preserve activation and row scales, multi-segment outputs and Store/Add/StoreBF16 epilogues. Keep the Blackwell TMA implementation unchanged.
+
+### Required SM89 acceptance
+
+- [ ] Enumerate all standard A3B dense projection names and shapes, including shared expert.
+- [ ] Build the short-window DP4A path independently of the A-variant `prefill_i8` object.
+- [ ] T=1, 8, 9 and larger prompt chunks run without TMA; T>8 must chunk safely or use an Ada INT8-MMA schedule.
+- [ ] Cover every A3B K, including shared-expert down K=512.
+- [ ] Preserve scales, split-K INT32 accumulation, segmented outputs and all epilogues.
+- [ ] The selected Ada object contains no tensor-map/TMA/cluster-fence code; Blackwell TMA remains unchanged.
+
+## F04-A3B-12 — A3B prompt HC FP8 is a three-stage path, not a single unsupported kernel
+
+- **Status:** CONFIRMED split path; the prompt down product is the mandatory SM89 gap.
+- **Sources:** `src/models/qwen4exp/prefill/layer.cpp:48-125`; `src/models/qwen4exp/prefill/kernels.cu:1-12,131-136`; `src/models/qwen4exp/prefill/kernels_body.inc:268-286,402-424,438-460,1069-1094`; `src/kernels/cuda/fp8_gemm.cu:110-178`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`; root `CMakeLists.txt:2470-2498`.
+- **Observed dispatch:** the standard pack's HC FP8 scales select the `f8` branch in `prefill/layer.cpp`. It calls `hc_read_f8` to create normalized E4M3 activation rows, then `fp8_a8_gemm_f32` for the down product, then `gr_up_mix_f8` for up/mix.
+- **Read and up candidates:** the A3B instantiation of `kernels_body.inc` implements `hc_read_f8` as an ordinary CTA kernel and `gr_up_mix_f8` with standard per-tensor `mma.sync...e4m3.e4m3` plus `cp.async`. These are source-level Ada candidates, not yet SM89-compiled or physically tested.
+- **Down gap:** `fp8_a8_gemm_f32` goes through the `fp8_tma` library. The normal wrapper chooses a TMA schedule; its helper `mma_fp8_e4m3` in `common.cuh` uses `kind::mxf8f6f4.block_scale`. The limited non-TMA launcher shares this helper, so merely switching launchers does not make the path SM89-safe. The `fp8_tma` target is an A-variant 120a/121a target.
+- **Implication:** do not port or disable the whole FP8 HC path indiscriminately. Preserve the existing A3B `hc_read_f8` and `gr_up_mix_f8` candidate paths; replace the prompt down product with an Ada per-tensor E4M3 MMA helper and CTA-local `cp.async` schedule. Keep the Blackwell `fp8_tma` path untouched. The decode-side `hc_fp8_mix_read` block-scaled path is separate and remains part of PH1-04.
+- **Validation distinction:** prompt read, prompt up, prompt down and decode mix need separate parity tests. Passing the existing decode HC self-consistency test does not establish prompt down GEMM correctness.
+
+### Required SM89 acceptance
+
+- [ ] Real A3B `hc_fp8` pack codes/scales flow through the prompt branch.
+- [ ] Read/up candidates compile and pass on SM89 without TMA, cluster or block scaling.
+- [ ] Down uses per-tensor E4M3 MMA and non-TMA staging.
+- [ ] Row/activation scale placement and accumulation order remain unchanged.
+- [ ] Prompt down/up/read and decode mix pass independent numerical references; Blackwell paths remain unchanged.
