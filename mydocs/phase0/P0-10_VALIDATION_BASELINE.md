@@ -52,8 +52,11 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - NVFP4 decode exercises the A3B 2048×512 `native_expert_grouped` DP4A route; verify the loaded format/layout, scale-tail propagation and that the alternate `dec_moe_vram` TMA mode cannot be selected on SM89.
 - A3B HC FP8 single-token read passes parity using the Ada FP8 MMA path; the tested instruction stream contains no block-scaled MXFP8 operation.
 - GDN ordinary and segmented recurrence use the split kernels on SM89; recurrent state and output pass parity at A3B geometry.
-- QSA A3B follows the 2048-wide regular projection path; all INT8-row projections satisfy the dense-SK predicates or a proven alternate.
-- QSA indexer/top-k IDs, KV append/read and expert outputs pass parity at A3B geometry.
+- QSA A3B follows the 2048-wide regular projection path; the 2560-wide `qsa_qproj_half` TMA launcher is never selected.
+- SM89 QSA top-k selection uses a non-cluster reference/register/wide path; the cluster launch predicate rejects major 8 before launch.
+- QSA TF32/BF16 block scoring accepts compute-capability major 8 when its shared-memory opt-in succeeds; the generic scoring fallback remains tested.
+- QSA prompt attention exercises the `q4_moe` A3B-head variant using FP16 `mma.sync` and `cp.async`; decode attention uses the corresponding ordinary path.
+- QSA indexer/block IDs (including tie-breaking/order), KV append/resolve/gather, attention outputs and session state pass parity at A3B geometry.
 - No sanitizer error in the tested mandatory paths.
 
 ### Model and serving correctness
@@ -126,7 +129,7 @@ This document defines validation design using the current source and existing te
 | NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around `FP4_MIN_TOKENS`; full prompt path |
 | NVFP4 decode | Format tables and CPU native expert kernels | Source-level format support and grouped-kernel instantiations | Exact SM89 code generation, A3B output parity and expert tier movement |
 | GDN recurrence | Existing recurrence/window tests | Individual algorithms and shape cases | SM89 dispatch through split APIs for all normal/segmented/fork branches; state parity |
-| QSA/KV | Existing attention, selector and KV tests | Individual kernels and format variants | A3B prompt/decode/verify lifecycle and block-ID/KV append-resolve parity |
+| QSA/KV | Existing attention, selector and KV tests | Individual kernels and format variants; source guards show SM89 non-cluster top-k fallback and ordinary prompt/decode attention candidates | Physical SM89 test must assert cluster launch is skipped, compare block IDs/order, and validate A3B prompt/decode/verify KV lifecycle and append-resolve-gather parity |
 | Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
 
 ### HC FP8 reference-test contract
