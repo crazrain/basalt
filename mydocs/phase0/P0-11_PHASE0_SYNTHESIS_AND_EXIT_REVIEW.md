@@ -151,7 +151,7 @@ Phase 0 is **not complete** until every remaining mandatory item is either evide
 
 ## 7. Evidence quality and limitations
 
-- Source observations in this package are pinned to `03e897d4d5534075733607eddce2e04832d4c213`.
+- Source observations in this package are pinned to `03e897d4d5534075733607eddce2e04832d4c213`. The compile-time guard counterexamples and unguarded HC fused/TMA candidate are recorded in P0-04 sections 3.17–3.18.
 - Model pack format statements are tied to the model and model-file docs at that same source revision.
 - A source path, architecture guard, or template registration does not establish successful machine-code generation or runtime correctness on SM89.
 - The RTX 4090 memory size is an input to the later measurement plan, not evidence that A3B fits or runs at a particular context.
