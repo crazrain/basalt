@@ -1,12 +1,12 @@
 # P0-07 — MoE Routing and Expert Execution Map
 
-**Status:** IN_PROGRESS — prefill, decode format tables and CPU expert routes are mapped; tier producer and end-to-end SM89 dispatch need closure.  
+**Status:** IN_PROGRESS — routed NVFP4 prefill/decode, shared-expert prompt/decode paths and CPU native-expert routes are source-mapped; SM89 compilation, numerical parity and residency dispatch remain open.  
 **Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Priority:** Qwen4-35B-A3B, `qwen4exp`, `kA3b`.
 
 ## 1. Qwen4-A3B MoE shape
 
-The model documentation describes 256 routed experts per layer, top-8 selection, plus one shared expert. There are 40 layers; the routed-expert system is therefore part of ordinary model execution, not an optional plug-in.
+The A3B model documentation describes 256 routed experts per layer, top-8 selection, plus one shared expert. There are 40 layers; the routed-expert system is therefore part of ordinary model execution, not an optional plug-in. The compiled A3B shape is kA3b{2048,16,32,128,512,256}; Shape.ff is explicitly the routed and shared expert width (include/basalt/models/qwen4exp/shape.hpp:17-29). Thus the shared expert's intermediate width is 512, distinct from the hidden width 2048.
 
 The model pack stores each routed expert as native NVFP4 data. Each expert blob contains gate/up and down matrices plus a tail of three FP32 scales (`s_gate`, `s_up`, `s_down`, fourth element reserved/zero). Scale tails travel with the expert blob through VRAM/host/CPU tiers.
 
@@ -95,9 +95,42 @@ The multi-token dispatcher maintains per-window expert IDs and groups, schedules
 
 **SM89 requirement:** keep the CPU fallback available for the same NVFP4 blob/tail while making the primary Ada GPU path the preferred VRAM compute tier. A CPU fallback must not conceal a broken GPU path in acceptance results; record CPU-served token/expert counts and timing.
 
-## 5. Shared expert and dense projections
 
-The A3B pack describes the shared expert's dense projection tensors in the dense INT8 section, separate from the routed NVFP4 expert blobs. Do not route shared-expert projections through the NVFP4 routed-expert kernel merely because both operations belong to the MoE block. The shared expert requires its own dense INT8/FP8 architecture audit.
+## 5. Shared expert and dense projection paths
+
+The shared expert is part of every A3B MoE layer, but it is **not** another routed NVFP4 expert. Its matrices are stored in the standard pack's dense_i8 section for prompt and decode. Its execution is distinct from both routed-expert MMQ/grouped kernels and the ordinary Dense-SK projection wrapper.
+
+### 5.1 Prompt shared expert
+
+- **Caller:** src/models/qwen4exp/prefill/shared_expert.cpp:11-24.
+- Gate and up projections call the same dense_proj() used by other dense prompt projections; down projection also calls dense_proj() after SwiGLU.
+- dense_proj() reaches Gemm::i8_multi() and prefill::i8::gemm_segmented(). The standard prompt route therefore inherits PH1-18's split: T<=8 currently uses DP4A from the A-variant object, T>8 uses TMA GEMM. The shared-expert down input width is Shape.ff=512, so the Ada prompt kernel must include K=512 rather than assume Dense-SK's K=2048/4096 contract.
+- **SM89 requirement:** consume PH1-18's shared Ada DP4A GEMV object for short windows and provide its no-TMA long-window route for the K=512 down matrix as well as other dense projections.
+
+### 5.2 Single-token decode shared expert
+
+- **Caller:** src/models/qwen4exp/decode/layer.cpp:338-365, function moe_shared().
+- It reads ffn_gate_inp_shexp, ffn_gate_shexp, ffn_up_shexp and ffn_down_shexp, quantizes the input activation to Q8_1/Q8_0 views, and calls shared_expert().
+- src/models/qwen4exp/kernels/shared_expert.cu:205-303 dispatches the native gate/up/down formats. For the down product it quantizes the SwiGLU intermediate to the activation format required by the native down kernel, then calls native_mmvq() when the native representation is supported.
+- This is an existing Q8_1/native-MMVQ route for the K=512 down product. It is not Dense-SK and must not be sent to the routed NVFP4 expert kernel.
+
+### 5.3 Multi-token verify shared expert
+
+- **Caller:** src/models/qwen4exp/decode/verify/record_layer.cpp:467-489.
+- The verifier dispatches shared_expert_multi() or shared_expert_multi_rows() for the shared matrices; the implementation in shared_expert.cu:118-194 quantizes the input rows to Q8_1, calculates gate/up with native_mmvq() (or its row specialization), then uses swiglu_down() for the K=512 down matrix.
+- **SM89 requirement:** verify both ordinary single-token and multi-token paths on the primary Ada device. Preserve the per-layer format differences; the shared expert does not have a single homogeneous gate/up/down quantization family across all layers.
+
+### 5.4 Keep three expert families separate
+
+| Operation | Storage / shape | Current source route | SM89 treatment |
+|---|---|---|---|
+| Routed experts, prompt | NVFP4, A3B 2048×512 | Q8_1 + INT8 MMQ; direct FP4 path may be selected today | Force MMQ on SM89; preserve NVFP4 tail |
+| Routed experts, decode/verify | NVFP4, A3B 2048×512 | native_expert_grouped, Q8_1 + DP4A | Validate grouped kernels and DecMoe::vram=-1 dispatch |
+| Shared expert, prompt | dense_i8 rows; gate/up 2048→512, down 512→2048 | dense_proj → Gemm::i8_multi | PH1-18 Ada prompt INT8 path must cover K=512 |
+| Shared expert, single-token decode | Native legacy formats; Shape.ff=512 | shared_expert → Q8_1/native MMVQ | Validate existing native-MMVQ format kernels on SM89 |
+| Shared expert, multi-token verify | Native legacy formats; Shape.ff=512 | shared_expert_multi / _rows → native MMVQ | Validate row/multi-token kernels and scale order on SM89 |
+
+Do not conflate the routed expert's NVFP4 layout/tail with the shared expert's dense/native formats. Do not assume the same fallback or performance path covers prompt, single-token decode and multi-token verify.
 
 ## 6. SM89 MoE work breakdown
 
@@ -109,7 +142,9 @@ The A3B pack describes the shared expert's dense projection tensors in the dense
 | P0 | Validate NVFP4/NVFP4 decode template pair | GPU output parity at A3B geometry; all required templates/resources available |
 | P0 | Verify CPU AVX2/AVX-512 fallback | Same input/blob produces reference-equivalent output; tier accounting is visible |
 | P1 | Verify VRAM/host/PCIe expert movement and synchronization | No stale blob, scale-tail loss, ring reuse race or wrong expert placement |
-| P1 | Verify shared expert and dense projection dispatch | No hidden dependency on SM90+/SM120-only dense kernels |
+| P0 | Validate shared-expert prompt K=512 through PH1-18 | Gate/up and down complete without TMA; scales and StoreBF16 epilogue match reference |
+| P0 | Validate shared-expert single-token decode through shared_expert / native_mmvq | K=512 down and per-layer legacy gate/up/down formats run on SM89 with parity |
+| P0 | Validate shared-expert multi-token verify through shared_expert_multi / _rows | Supported windows run on SM89 with parity and correct Q8_1 row ordering |
 | P2 | Evaluate a dedicated Ada NVFP4 kernel | Only proceed when end-to-end measurement shows MMQ is a material bottleneck |
 
 ## 7. Required invariants
@@ -132,7 +167,10 @@ The A3B pack describes the shared expert's dense projection tensors in the dense
 - [ ] Confirm A3B NVFP4 GPU templates and instruction/resource requirements.
 - [ ] Confirm MMQ prefill path retains expert scale-tail semantics.
 - [ ] Confirm CPU fallback uses the same pack and provides measurable tier reporting.
-- [ ] Map shared-expert dense operations separately.
+- [ ] Confirm A3B shared-expert prompt uses the standard dense_i8 section and PH1-18's K=512 no-TMA INT8 path.
+- [ ] Confirm single-token decode calls shared_expert() and uses native-MMVQ for K=512 down.
+- [ ] Confirm multi-token verify calls shared_expert_multi() / _rows; validate per-layer gate/up/down format differences and Q8_1 scaling.
+- [ ] Keep shared-expert format/storage and arithmetic distinct from routed NVFP4 expert blobs and Dense-SK's K=2048/4096 path.
 - [ ] Record correctness and performance evidence after implementation authorization.
 
 ## 9. Evidence boundary
