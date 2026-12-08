@@ -13,8 +13,9 @@ This directory contains the planning and source-analysis documents for adding na
 ## First-port model scope
 
 - Shared internal execution family: `qwen4exp`; this is a Basalt architecture ID, not a model name.
-- Required model tracks: **Qwen3.8-Flash-Next** (`kFlash`, earlier architecture-preview baseline) and **Qwen4-35B-A3B** (`kA3b`, newest Qwen4 integration).
-- Both tracks require separate checkpoint, shape, format, tokenizer, memory and correctness evidence. Sharing `qwen4exp` does not make them interchangeable.
+- **Priority 1:** Qwen4-35B-A3B (`kA3b`, newest Qwen4 integration).
+- **Priority 2:** Qwen3.8-Flash-Next (`kFlash`, earlier architecture-preview comparison/regression track).
+- Both tracks require separate checkpoint, shape, format, tokenizer, memory and correctness evidence. Sharing `qwen4exp` does not make them interchangeable; Flash-Next completion does not gate starting A3B work.
 - Qwen4-35B-A3B was released on 2026-12-04; Basalt 0.7.0 records it joining on 2026-12-05 and 0.7.1 fixes on 2026-12-06.
 - `kMoe` is another compiled shape, not automatic inclusion of another checkpoint.
 - Confirmed excluded: GLM-5.3-Flash and DeepSeek-V4.1. Deferred: ERNIE-5.5, Hy4-flash and Gemma 4. Undecided: Inkling 2.
