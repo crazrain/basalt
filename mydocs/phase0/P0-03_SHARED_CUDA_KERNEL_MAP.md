@@ -1,6 +1,6 @@
 # P0-03 — Shared CUDA Kernel Symbol and Target Map
 
-**Status:** IN_PROGRESS — shared CUDA target cluster mapped; model-specific TUs and end-to-end callers remain  
+**Status:** COMPLETE — shared CUDA translation units and target ownership mapped  
 **Inspection baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
 **Scope:** The 32 translation units under `src/kernels/cuda/`.
 
