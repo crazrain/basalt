@@ -16,7 +16,9 @@
 // timed, us a call.  --tiers (with --bench): tile schedules timed through the same launcher, each checked bitwise
 // against the first.  Exit 77 without a GPU.
 #include "basalt/kernels/fp8_gemm.hpp"
-#include "basalt/kernels/fp8_tma/fp8_gemm.cuh"
+#if BASALT_CUDA_CC >= 900
+#include "basalt/kernels/fp8_tma/fp8_gemm.cuh"   // the TMA tiers: Blackwell's tile schedules, for --tiers
+#endif
 
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
@@ -33,7 +35,9 @@
 
 namespace {
 namespace bk = basalt::kernels;
+#if BASALT_CUDA_CC >= 900
 namespace ft = basalt::kernels::fp8_tma;
+#endif
 
 constexpr int K = 8192, ROWS = 256, TMAX = 16743, GUARD = 64, ZERO_TOKEN = 5;
 constexpr uint32_t SENTINEL = 0x7fc0dead;
@@ -151,6 +155,7 @@ void check_ref(const Inputs& in, const std::vector<float>& out, const std::vecto
     }
 }
 
+#if BASALT_CUDA_CC >= 900
 // a tile schedule run through the fp8_tma launcher, as fp8_a8_gemm_f32 runs its tiers
 struct F32Out {
     float* data;
@@ -202,6 +207,7 @@ struct Bench {
                     same ? "bitwise" : "DIFFERS");
     }
 };
+#endif
 
 }  // namespace
 
@@ -317,7 +323,9 @@ int main(int argc, char** argv) {
         const size_t n = (size_t) TMAX * ROWS;
         std::vector<float> out(n);
         g.tokens = TMAX;
+#if BASALT_CUDA_CC >= 900
         const ft::Fp8A8Operands p{dx, dxs, dw, reinterpret_cast<const __nv_bfloat16*>(dws), ROWS, K, TMAX};
+#endif
         const auto repeat = [&](const char* name, auto call) {
             int differ = 0;
             size_t first = n;
@@ -344,10 +352,12 @@ int main(int argc, char** argv) {
                             stress, TMAX);
         };
         repeat("fp8_a8_gemm_f32", [&] { bk::fp8_a8_gemm_f32(g, dy, s1); });
+#if BASALT_CUDA_CC >= 900
         repeat("64x128 2x4 two CTAs a SM", [&] {
             ft::launch_fp8_a8_tma_mma<ft::Fp8A8TmaMmaSchedule<64, 128, 128, 2, 4, 2, 2>>(p, F32Out{dy, ROWS},
                                                                                        ft::LinearIdentityEpilogue{}, s1);
         });
+#endif
         cudaFree(d1);
         cudaFree(d2);
         cudaFreeHost(host);
@@ -373,6 +383,7 @@ int main(int argc, char** argv) {
         const double flop = 2.0 * TMAX * K * ROWS;
         std::printf("bench fp8_a8_gemm_f32 T %d k %d rows %d: %.1f us a call (%.0f TFLOP/s)\n", TMAX, K, ROWS, best,
                     flop / best * 1e-6);
+#if BASALT_CUDA_CC >= 900
         if (tiers) {
             const ft::Fp8A8Operands p{dx, dxs, dw, reinterpret_cast<const __nv_bfloat16*>(dws), ROWS, K, TMAX};
             Bench bt{p, dy, full, a, b};
@@ -386,6 +397,7 @@ int main(int argc, char** argv) {
             bt.run<Fp8A8TmaMmaSchedule<64, 256, 64, 1, 8, 4, 1>>("64x256 k64 x4 1x8");
             bt.run<Fp8A8TmaMmaSchedule<64, 128, 128, 1, 4, 2, 1, R::RowFast>>("64x128 k128 1x4 row-fast");
         }
+#endif
     }
     cudaFree(dx);
     cudaFree(dw);
