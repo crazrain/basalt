@@ -3,7 +3,8 @@
 **Status:** READY FOR TECHNICAL REVIEW; implementation is not authorized by this document.  
 **Depends on:** Phase 0 evidence under `mydocs/phase0/`.  
 **Primary target:** RTX 4090 / SM89, Qwen4-35B-A3B (`qwen4exp`, `kA3b`).  
-**Secondary target:** Qwen3.8-Flash-Next (`kFlash`) only after shared code paths are proven.
+**Secondary target:** Qwen3.8-Flash-Next (`kFlash`) only after shared code paths are proven.  
+**Detailed ticket source of truth:** [Phase 1 Kernel Task Breakdown](PHASE_1_KERNEL_TASK_BREAKDOWN.md) owns all `PH1-01` through `PH1-17` IDs; this overview uses `WP-01` through `WP-09` for broader workstreams.
 
 ## 1. Objective
 
@@ -39,7 +40,7 @@ The capability table is a dispatch design input. Each kernel must still prove it
 
 ## 4. Ordered implementation work packages
 
-### PH1-01 — Freeze the source and build contract
+### WP-01 — Freeze the source and build contract
 
 **Inputs:** P0-01, P0-02, P0-03.  
 **Design output:** exact source SHA, CUDA/CMake constraints, primary-vs-peer architecture rules, effective target matrix.
@@ -55,7 +56,7 @@ Tasks:
 
 **Acceptance:** configure metadata and compile-command audit show that all mandatory A3B kernels have SM89 code; no Blackwell-only target is accidentally relabelled; SM120/SM121 settings are unchanged.
 
-### PH1-02 — Add an explicit runtime capability/dispatch boundary
+### WP-02 — Add an explicit runtime capability/dispatch boundary
 
 **Inputs:** P0-02 and P0-04.  
 **Design output:** one auditable capability decision for each hardware-sensitive launcher.
@@ -70,7 +71,7 @@ Tasks:
 
 **Acceptance:** dispatch tests cover SM89, SM120 and SM121; every known SM90+/SM120-only path has a positive and negative capability test.
 
-### PH1-03 — Core Ada kernel alternatives
+### WP-03 — Core Ada kernel alternatives
 
 **Inputs:** P0-03 and P0-04.  
 **Design output:** kernel-by-kernel fallback map and parity task list.
@@ -91,7 +92,7 @@ Implement in this order:
 
 **Acceptance:** each fallback has kernel-level parity, resource/occupancy evidence and an explicit runtime dispatch test. No mandatory A3B call site can reach a Blackwell-only device body.
 
-### PH1-04 — Qwen4-A3B weight-format and loader integration
+### WP-04 — Qwen4-A3B weight-format and loader integration
 
 **Inputs:** P0-05.  
 **Design output:** loader-to-runtime format matrix for the published pack.
@@ -108,7 +109,7 @@ Tasks:
 
 **Acceptance:** pack section inventory matches the file; expert data hashes and tail values survive host/VRAM/CPU transfers; model startup reaches the first text prompt without format mismatch.
 
-### PH1-05 — Prefill, QSA, GDN and KV path
+### WP-05 — Prefill, QSA, GDN and KV path
 
 **Inputs:** P0-06 and P0-09.  
 **Design output:** A3B text prompt pipeline on SM89.
@@ -126,7 +127,7 @@ Tasks:
 
 **Acceptance:** layer-by-layer intermediate parity, QSA block-ID parity, GDN state parity and correct final prompt logits on the A3B geometry.
 
-### PH1-06 — Decode MoE and residency
+### WP-06 — Decode MoE and residency
 
 **Inputs:** P0-07 and P0-08.  
 **Design output:** one-GPU expert tier policy using the 4090's actual VRAM budget.
@@ -142,9 +143,9 @@ Tasks:
 
 **Acceptance:** no missing/duplicated experts; no scale-tail loss; no stale slot reuse; accurate tier accounting; deterministic greedy output under a fixed residency schedule.
 
-### PH1-07 — Single-GPU text serving
+### WP-07 — Single-GPU text serving
 
-**Inputs:** PH1-01 through PH1-06 and PH1-13.  
+**Inputs:** WP-01 through WP-06, plus detailed-ticket acceptance for PH1-10 and PH1-13 through PH1-17.  
 **Configuration:** one RTX 4090, one serving slot, no peer GPU, text-only, no speculative drafter.
 
 Tasks:
@@ -156,7 +157,7 @@ Tasks:
 
 **Acceptance:** end-to-end text generation succeeds without unsupported-kernel dispatch, memory corruption, invalid tier ownership or protocol mismatch.
 
-### PH1-08 — Accuracy, safety and regression
+### WP-08 — Accuracy, safety and regression
 
 **Inputs:** P0-10.  
 **Tasks:**
@@ -168,7 +169,7 @@ Tasks:
 
 **Acceptance:** the evidence package satisfies P0-10. Any missing hardware evidence is reported as pending, not inferred from CI.
 
-### PH1-09 — Secondary and optional capabilities
+### WP-09 — Secondary and optional capabilities
 
 Only after PH1-08:
 - Qwen3.8-Flash-Next (`kFlash`) independent compatibility/acceptance.
@@ -179,31 +180,40 @@ Only after PH1-08:
 
 These are not prerequisites for the first text-only A3B milestone.
 
-## 5. Phase 1 dependency graph
+## 5. Detailed ticket mapping and dependency graph
+
+The following mapping prevents the broad overview workstreams from reusing the detailed ticket identifiers. The **PH1 IDs exist only in `PHASE_1_KERNEL_TASK_BREAKDOWN.md`** and are the canonical implementation tickets.
+
+| Overview workstream | Detailed tickets | Main result |
+|---|---|---|
+| WP-01 — Build contract | PH1-01, PH1-16 | Primary SM89 build policy and compile-time isolation of unguarded Cluster/DSM/TMA definitions |
+| WP-02 — Runtime capability | PH1-02 | Primary-vs-peer device capability and public dispatch gates |
+| WP-03 — Core Ada kernels | PH1-03, PH1-04, PH1-05, PH1-06, PH1-07, PH1-08, PH1-13, PH1-14, PH1-15 | Dense-SK, HC FP8, GDN, NVFP4, QSA/KV, and W8A8 Ada paths with parity |
+| WP-04 — A3B pack and loaders | PH1-09 | Standard NVFP4/dense INT8/HC FP8/PLE/head/embedding pack contract |
+| WP-05 — Decode and residency | PH1-07, PH1-17 | NVFP4 tier dispatch, expert profile, cache and memory budgets |
+| WP-06 — One-GPU text serving | PH1-10 | One RTX 4090 / one slot / text-only generation |
+| WP-07 — Validation and regression | PH1-11 | Correctness, sanitizer, quality, memory, performance and SM120/121 non-regression |
+| WP-08 — Secondary models and optional features | PH1-12 | Flash-Next, draft, multimodal and long-context gates |
 
 ```text
-PH1-01 Build contract
+WP-01 Build target + PH1-16 compile isolation
    |
-PH1-02 Capability and dispatch
+WP-02 Runtime capability / dispatch
    |
-PH1-03 Core Ada alternatives
-   |
-   +--> PH1-04 A3B loader/format
-   |       |
-   +--> PH1-05 Prefill/QSA/GDN/KV
-           |
-       PH1-06 Decode MoE/residency
-           |
-       PH1-13 W8A8 head Ada target split
-           |
-       PH1-07 Single-GPU text serving
-           |
-       PH1-08 Accuracy/sanitizer/performance/SM120+121 regression
-           |
-       PH1-09 Flash-Next and optional features
+   +--> WP-03 Ada kernels (PH1-03..08, PH1-13..16)
+   |          |
+   +--> WP-04 Pack / loader contract (PH1-09)
+              |
+          WP-05 Decode residency / memory (PH1-07, PH1-17)
+              |
+          WP-06 One-GPU A3B serving (PH1-10)
+              |
+          WP-07 Acceptance / regression (PH1-11)
+              |
+          WP-08 Flash-Next and optional capabilities (PH1-12)
 ```
 
-Actual kernel tasks may be developed in small independent commits, but acceptance is dependency-gated as above.
+The detailed ticket dependency table is authoritative where the overview groups tasks. Independent kernel work may proceed in bounded branches after WP-01/02, but integration remains dependency-gated.
 
 ## 6. Phase 1 risk register
 
