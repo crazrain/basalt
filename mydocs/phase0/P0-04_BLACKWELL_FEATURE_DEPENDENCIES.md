@@ -11,7 +11,7 @@ The current Basalt tree contains **two distinct Qwen model integrations on one i
 1. **Qwen3.8-Flash-Next** — the earlier architecture-preview checkpoint (official release 2026-08-26), mapped by Basalt to `qwen4exp` and shape `kFlash`.
 2. **Qwen4-35B-A3B** — the newest Qwen4 model track (official release 2026-12-04; Basalt 0.7.0 records it joining on 2026-12-05), mapped by Basalt to the same internal `qwen4exp` adapter but shape `kA3b`. The source adds A3B-specific GDN middle-chain and fused hyper-connection translation units, and has a Qwen4 tokenizer/chat encoder and model-specific pack/vision paths.
 
-This shared internal ID is an implementation reuse boundary, not a claim that the two checkpoints are identical. Qwen4-35B-A3B's SM89 status must be established independently; a Flash-Next kernel or shape result cannot be inherited without checking the A3B instantiation and callsites.
+This shared internal ID is an implementation reuse boundary, not a claim that the two checkpoints are identical. **Qwen4-35B-A3B is the first SM89 target.** Its SM89 status must be established independently; a Flash-Next kernel or shape result cannot be inherited without checking the A3B instantiation and callsites. A3B-specific work starts first and must not wait for completion of the Flash-Next track.
 
 Evidence locators:
 - `include/basalt/models/qwen4exp/shape.hpp`: `kFlash`, `kMoe`, `kA3b`.
@@ -20,7 +20,7 @@ Evidence locators:
 - `docs/models/index.md` and `docs/models/qwen4-35b-a3b.md`: separate model registry rows and model-specific features.
 - Git history: the Qwen3.8 shared-engine merge/reapply is commit a2fe116193147ab950f2394a14ab8accdf59b894 (2026-12-03); A3B shape is commit 106cac10711c1bf10a864eaaa6465680398328d8 (2026-12-03); A3B middle-chain instantiation is commit a9e55be2a75e700b4f5e9d51d9baca252d146ea7 (2026-12-04).
 
-The investigation prioritizes both required model tracks, with the newer A3B shape-specific delta called out as a separate critical path. GLM-5.3-Flash and DeepSeek-V4.1 remain excluded; ERNIE-5.5, Hy4-flash and Gemma 4 remain deferred; Inkling 2 remains undecided. Language/text inference is the initial gate; vision/video and draft acceleration are separate capability gates. PLE remains required wherever the checkpoint uses it.
+The investigation priority is **Qwen4-35B-A3B (`kA3b`) first**. Qwen3.8-Flash-Next (`kFlash`) is a secondary comparison/regression track and must not gate the A3B investigation. GLM-5.3-Flash and DeepSeek-V4.1 remain excluded; ERNIE-5.5, Hy4-flash and Gemma 4 remain deferred; Inkling 2 remains undecided. Language/text inference is the initial gate; vision/video and draft acceleration are separate capability gates. PLE remains required wherever the checkpoint uses it.
 
 ## 1. Executive finding
 
@@ -236,9 +236,9 @@ This batch was source inspection only. No source files, CMake files, build setti
 
 Do not merge the model-level evidence merely because both rows use Basalt's internal `qwen4exp` architecture ID.
 
-| Dimension | Qwen3.8-Flash-Next | Qwen4-35B-A3B | SM89 consequence |
+| Dimension | Qwen3.8-Flash-Next (priority 2) | Qwen4-35B-A3B (priority 1) | SM89 consequence |
 |---|---|---|---|
-| Release position | Architecture preview, 2026-08-26 | First Qwen4 model release, 2026-12-04 | Qwen4-35B-A3B is the newest integration and needs its own compatibility result. |
+| Release position | Architecture preview, 2026-08-26 | First Qwen4 model release, 2026-12-04 | Qwen4-35B-A3B gets first implementation and validation priority. |
 | Basalt release | Existing supported model before 0.7.0 | Added in Basalt 0.7.0 (2026-12-05); 0.7.1 (2026-12-06) contains fixes | The latest model-support work is not just an old Flash-Next support rename. |
 | Internal architecture ID | `qwen4exp` | `qwen4exp` | Shared adapter/framework only. |
 | Compiled geometry | `kFlash = {2560, 24, 48, 128, 640, 320}` | `kA3b = {2048, 16, 32, 128, 512, 256}` | Every shape-templated kernel and launch contract needs the correct instantiated case. |
