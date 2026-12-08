@@ -74,13 +74,14 @@ WP-01: build target / SM89 primary selection + PH1-16 compile isolation
 WP-02: central runtime capability and dispatch boundary
    |
    v
-WP-03: Ada kernel alternatives (PH1-03..08, PH1-13..15)
+WP-03: Ada kernel alternatives (PH1-03..08, PH1-13..16, PH1-18)
    |     - dense-SK fallback
    |     - HC FP8 per-tensor MMA
    |     - GDN prompt CTA barrier + split decode recurrence
    |     - QSA union / split-D parity
    |     - NVFP4 prefill MMQ and decode grouped DP4A
    |     - W8A8 output-head DP4A target
+   |     - prompt dense INT8 and HC FP8 down products
    |
    +------> WP-04: A3B loader and pack formats (PH1-09)
                     |
@@ -127,6 +128,8 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-18 | Medium | Q8_0 embedding depends on mapped/pinned host allocation | NativeEmbed can fall back to VRAM if mapping fails; no physical SM89 memory evidence exists | Validate device alias, hot rows, failure fallback and report pinned/RAM/VRAM usage |
 | R-19 | Medium | PLE SSD/RAM behavior can dominate prompt latency or memory | Direct is default and uses PleReader; RAM locks the table; optional ple_dev uses a different mapped-host route | Verify active A3B row width and Direct/RAM identity; measure I/O, cache, staging, H2D overlap and RAM headroom |
 | R-20 | Critical | SM90+ Cluster/DSM and TMA device definitions are included in primary-inherited shared and Qwen4Exp targets | `dense_ops.cu:gdn_gating_proj_kernel` and `hc8_gr.cu:hc8_down_kernel` have unguarded `__cluster_dims__`/DSM; `hc_fused.cu` and `hc_fused_a3b.cu` include TMA bulk/tensor-map code and cluster fence while only the host path checks `major==12` | Isolate/guard all definitions before SM89 build; preserve Blackwell implementations; exhaustively audit production CUDA targets |
+| R-21 | Critical | Standard A3B prompt dense INT8 uses TMA GEMM for chunks above eight tokens; <=8 DP4A exists only inside the same A-variant object | `dense_proj` → `Gemm::i8_multi` → `gemm_segmented`; `prefill_i8` is 120a/121a-only | Extract an Ada DP4A target and add chunked DP4A or `cp.async`/INT8-MMA for long prompt chunks; never dispatch TMA on SM89 |
+| R-22 | Critical | Standard A3B prompt HC FP8 down product enters the TMA/block-scaled A-variant path | `hc_read_f8` and `gr_up_mix_f8` are per-tensor/CTA candidates; `fp8_a8_gemm_f32` uses `fp8_tma` and block-scaled helper | Preserve read/up candidates and add an Ada per-tensor E4M3 down GEMM with non-TMA staging |
 
 ## 6. Phase 0 exit checklist
 
@@ -135,13 +138,13 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | Exact source baseline and build/test topology | COMPLETE |
 | Primary vs peer architecture distinction | COMPLETE |
 | CUDA translation-unit and device-header inventory | COMPLETE |
-| All mandatory A3B Blackwell-only dependency/caller chains, including prompt/decode GDN, HC FP8, NVFP4 and head TMA/cluster code | OPEN — P0-04 PARTIAL; PH1-16 compile isolation defined |
+| All mandatory A3B Blackwell-only dependency/caller chains, including prompt dense INT8/HC FP8, decode HC FP8, GDN, NVFP4 and head TMA/cluster code | OPEN — P0-04 PARTIAL; PH1-04, PH1-16, PH1-18 defined |
 | A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
 | QSA/GDN/KV prefill/decode state lifecycle, including BF16 GDN prompt barriers, split decode recurrence and QSA union/split-D branches | OPEN — P0-06 IN_PROGRESS; PH1-05, PH1-14, PH1-15 defined |
 | A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
 | A3B PLE/embedding/head loader and W8A8 Ada target split | OPEN — P0-05/P0-09 IN_PROGRESS; PH1-09, PH1-13 defined |
 | Memory ownership, copy completion and capacity model, including QSA KV floors, expert cache auto-reserve, container-aware RAM headroom, PLE row cache and profile/package dependency | OPEN — P0-08 IN_PROGRESS; PH1-17 defined |
-| Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
+| Every mandatory A3B model operation linked to an Ada path, including prompt dense INT8 and HC FP8 down product | OPEN — P0-09 IN_PROGRESS; PH1-04/18 defined |
 | Reproducible CPU/SM89/SM120/SM121 validation plan | OPEN — P0-10 IN_PROGRESS |
 | Final blockers, implementation dependencies and exit recommendation | OPEN — P0-11 IN_PROGRESS |
 
