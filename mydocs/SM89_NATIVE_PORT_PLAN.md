@@ -1,7 +1,7 @@
 # Basalt SM89 Native Port Plan
 
-**Document version:** 1.0.0  
-**Status:** Planning  
+**Document version:** 1.1.0  
+**Status:** Implementation blueprint documented; Phase 0 exit review still open  
 **Implementation authorization:** Not granted
 
 ## 1. Objective
@@ -179,3 +179,46 @@ The eventual implementation must preserve:
 ## 9. Change-control rule
 
 No implementation work follows automatically from completion of an investigation task. Phase 0 completion produces a reviewable recommendation. Moving into Phase 1 requires explicit user approval.
+
+
+## 10. Qwen4-A3B NVFP4 disposition and traced execution
+
+The standard A3B Basalt pack stores routed experts in NVFP4. This format is **mandatory for the first model-support milestone**. The optional work is the dedicated Blackwell block-scaled FP4 compute optimization, not the NVFP4 pack itself.
+
+### Prefill
+
+- The current prefill selector can choose the direct block-scaled FP4 path when the prompt token count reaches `FP4_MIN_TOKENS`.
+- The direct kernel uses the Blackwell block-scaled `mxf4nvf4` MMA instruction and is not an SM89 route.
+- On SM89, the selector must choose the existing NVFP4 MMQ path: Q8_1 activation rows, INT8 Tensor Core products, and the native FP32 expert scale tail.
+- This needs an explicit capability predicate before launch. A token threshold is not an architecture check.
+
+### Decode / verify
+
+The pinned source baseline shows a separate A3B path:
+
+1. Decode's native expert format table includes NVFP4 gate/up and down pair `(40,40)`.
+2. `dec_moe_layer_ok` uses `native_expert_supported`; its format traits include NVFP4 type 40. A3B's 2048×512 dimensions satisfy the checked block/alignment constraints.
+3. `DecMoe::vram` is initialized to `-1`. Under this mode `record_moe.cpp` uses `native_expert_grouped` rather than `dec_moe_vram`, provided the fused glue path is not eligible.
+4. `dec_moe_glue_ok` requires an intermediate width of 640; A3B uses 512, so its generic grouped route is selected.
+5. `iq_kernels.cu` maps `Fmt<40>` to an NVFP4/Q8_1 dot routine built from integer unpacking and `dp4a`. The grouped A3B gate/up path has an explicit 2048-wide NVFP4 specialization and applies the FP32 scale tail.
+
+This is a source-confirmed **candidate path**, not physical SM89 validation. The same CUDA translation unit contains other specialized paths, including a separate NVFP4 grouped optimization. Verify that those bodies are guarded/compiled appropriately and that A3B dispatch cannot select a Blackwell-only variant.
+
+Keep the two `kind` concepts separate:
+- `DecMoe::vram` selects a specialized GPU-kernel mode.
+- `DmRing::kind` / `sink_.ext_kind` carries external expert-tier classification into the host pool.
+
+The TMA path in `dec_moe_vram` is a separate alternate mode, not evidence that the current A3B `vram=-1` grouped path uses TMA.
+
+## 11. Document handoff and current status
+
+The Phase 1 work order is now captured in [the implementation blueprint](PHASE_1_IMPLEMENTATION_BLUEPRINT.md). Subsystem evidence is indexed in the README and detailed in P0-04 through P0-10.
+
+Current interpretation:
+
+- The SM89 port is technically feasible enough to proceed to implementation planning; there is no reason to abandon it.
+- The first model target remains Qwen4-35B-A3B. Flash-Next is a separate second target.
+- A3B NVFP4 storage is mandatory. Prefill MMQ and decode grouped DP4A are the first source-grounded Ada routes. Native Blackwell FP4 acceleration is deferred.
+- Dense INT8, HC FP8, QSA/GDN, KV, build architecture and model serving still contain unresolved mandatory work; therefore Phase 0 is not declared complete.
+- No source, CMake, CI, packaging, model or runtime change has been made. No build, test, benchmark, sanitizer or inference operation has been run.
+- Phase 1 remains unauthorized until Phase 0 exit review and the repository owner's explicit approval.
