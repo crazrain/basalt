@@ -137,31 +137,32 @@ These figures exclude indexer pooled-key state, tails/dead rows, page tables, po
 
 The current cache_size.cpp does not reserve a fixed percentage of the GPU. It measures current free VRAM after prior model allocations and a cuBLAS handle preparation step, then divides the remaining budget by the expert-slot stride:
 
-expert_slots = floor((free_vram - reserved_vram) / cache_slot_bytes)
+slots_raw = floor((free_vram - reserved_vram) / cache_slot_bytes)\nexpert_slots = max(0, min(slots_raw, profile_ranked_pairs)) when a profile is loaded; otherwise max(0, slots_raw)
 
 - cache_slot_bytes is the maximum expert blob size; when a profile is present it is rounded up to 256-byte alignment so profile placement and actual slot stride agree.
-- The reserve includes the configured --vram-reserve/runtime floor, prompt scratch (when not borrowing cache slots), draft head/logit binding, late verifier-window allocations, lazily loaded kernels and batch graph room.
-- The current default late-room allowances include 96 MiB for lazily loaded kernels and 24 MiB for one session's solo/batch windows. Batch windows add approximately 6 MiB per row above the verify segment threshold; graph capture room is reserved separately. These are current source-policy constants, not a promised fixed total for A3B.
-- When mapped CPU experts are enabled, the planner allocates a temporary 1 GiB mapped-host probe to measure the device-memory cost of pinned/mapped expert RAM, then estimates the VRAM penalty for the expert complement that remains outside the GPU cache.
+- The reserve is composed from reserve_b = max(--vram-reserve, late_room + vram_floor), then adds prompt scratch (when not borrowing cache slots), draft head/logit binding and late verifier/window/graph allocations. The current source formula computes prefill scratch as 160 MiB + (prefill_chunk * 680) / 1024 MiB when applicable; when the prompt borrows expert-cache slots this term is zero.
+- The head and ordinary model projections are allocated before the auto-cache measurement. For serving with a prompt chunk, the cuBLAS prompt GEMM handle is prepared before reading free_vram, so both are already reflected in free_b.
+- The current default late-room allowances include 96 MiB for lazy kernel/module loading and 24 MiB for one session's solo/batch windows. When batch windows are active, additional device buffers add 6 MiB per row above the verifier segment threshold; graph capture room is reserved separately and bounded by the free bytes left after the full expert-resident case. These are current source-policy constants, not a promised fixed total for A3B.
+- When mapped CPU experts are enabled for serving, the planner allocates a temporary 1 GiB mapped-host probe and measures the resulting VRAM free-byte delta. It multiplies that measured per-GiB cost by the expert complement that remains outside the GPU cache and adds the result to the reserve.
 - The cache logs its measured free VRAM, reserve, any raised floor, additional late allocations and resulting slot count. These fields are required evidence for the 24 GB RTX 4090 run.
 
 ### Automatic host RAM / resident expert tier
 
-load/resident_plan.cpp constructs the RAM plan from container-aware memory readings:
+load/resident_plan.cpp constructs the RAM plan from container-aware memory readings. weights.cpp first computes total expert bytes as the sum across layers of n_expert * expert_layout.blob_bytes(layer); when experts are copied into ordinary pageable/pinned RAM rather than mmap/resident tiering, it refuses a startup where this total exceeds the platform RAM budget.
 
 - ram_total = total_physical_memory().
 - If resident pinning is enabled, ram_available = pinnable_memory(); otherwise it uses available_memory().
-- The usable floor is computed after ram_tier_room() reserves the maximum of the requested resident_headroom and the system plan reserve, plus pinned-memory tracking bytes for the host load plan.
+- The usable floor is computed as ram_available - ram_tier_room(ram_available, max(resident_headroom, plan_reserve(ram_reserve)) + pin_tracking_bytes(host_plan_bytes), resident_pin). The auto planner then uses this floor, the expert complement, peer exclusion, swap spares, lent cache slots and file cache to choose a resident budget and CPU pool.
 - The planner also considers the expert complement outside the VRAM cache, cache-lent slots and swap spares, file-read cache, peer-exclusive state, CPU topology, P/E core layout, worker count and cgroup CPU quota.
 - Therefore the stated 96 GB system RAM is not all available for experts. Do not derive resident CPU expert capacity as “96 GB - model bytes”; record the planner inputs, its computed floor, allocated pool bytes and OS/container availability.
 
 ### A3B PLE reader sizing (do not reuse the generic 90-byte comment)
 
-The model-specific shape and the actual row format give a precise PLE reader cache budget:
+The model-specific shape and the actual row format give a precise PLE reader cache budget. Source locators: Qwen4Exp active PLE width in include/basalt/models/qwen4exp/kernels/ngram.hpp:34-46; row-format calculation and GGUF shape-derived row count in src/models/qwen4exp/kernels/ngram.cpp:250-337; Direct reader and RAM staging in ngram.cpp:343-377; option defaults in include/basalt/models/qwen4exp/options.hpp:20-22 and PleIoOptions defaults in ngram.hpp:133-140.
 
 - A3B n_embd=2048; PLE row width is n_embd/16 = 128 values.
 - The standard table is IQ4_NL. PleTable::open derives IQ4_NL row bytes as (head_dim/32) * 18; for A3B this is (128/32)*18 = 72 bytes per row.
-- Qwen4Exp option defaults are ple_row_cache = 1<<20 rows and ple_inflight = 256 I/O requests. The generic PleIoOptions default also sets a 1,048,576-row cache. The generic header's “90 B/row” comment is a different 160-wide shape and must not be used for A3B.
+- Qwen4Exp option defaults are ple_row_cache = 1<<20 rows and ple_inflight = 256 I/O requests; the PleIoOptions API default is also max_inflight=256 and cache_rows=1<<20. These are configuration defaults; the exact adapter-to-open binding still needs to be verified before treating them as observed runtime values. The generic header's “90 B/row” comment is a different 160-wide shape and must not be used for A3B.
 - At 72 bytes/row, a 1,048,576-row Direct-reader cache has a nominal payload capacity of 72 MiB (excluding cache indexing/alignment/allocator overhead). This is the row cache, not the full PLE table.
 - The full standard IQ4_NL table size is ple_rows_from_GGUF * 72 bytes. Use the actual per_layer_token_embd.weight tensor's shape[1] from the A3B artifact to calculate it; no total is claimed from the generic source shape.
 - Direct mode does not retain the entire table in process RAM: it opens a bounded PleReader against the source file and fills the row cache. RAM mode stages/locks the full table using the RAM-backed reader, so its cost is the complete table size plus alignment/reader metadata.
@@ -218,3 +219,22 @@ The model-specific shape and the actual row format give a precise PLE reader cac
 ## 8. Evidence boundary
 
 The memory-tier behavior is source-mapped at `03e897d4d5534075733607eddce2e04832d4c213`; the hardware profile comes from the stated RTX 4090 development target. No exact A3B memory budget or SM89 performance is claimed. No source/build/test/benchmark/inference changes or runs were made.
+
+
+### Source locator index for section 4.2
+
+| Concern | Pinned source locator |
+|---|---|
+| Profile key from GGUF architecture/block/expert metadata | src/models/qwen4exp/cli/options.cpp:16-29 |
+| Server profile resolve and missing-profile fatal path | src/models/qwen4exp/load/qfn_run.cpp:82-105 |
+| A3B geometry marker and side-table declaration | src/models/qwen4exp/adapter.cpp:56-59 |
+| Profile included in release archive | tools/package_release.py:24-27,32-48 |
+| Expert total bytes and default RAM-budget refusal | src/models/qwen4exp/load/weights.cpp:20-41 |
+| Expert slot stride, profile alignment and initial free-VRAM measurement | src/models/qwen4exp/load/cache_size.cpp:86-116 |
+| Prompt, MTP, late-window, late-room and graph reserve | src/models/qwen4exp/load/cache_size.cpp:117-180 |
+| Mapped-host probe, computed slot count and profile cap | src/models/qwen4exp/load/cache_size.cpp:180-205 |
+| PLE row format, actual GGUF shape, row count and Direct/RAM open behavior | src/models/qwen4exp/kernels/ngram.cpp:250-377 |
+| PLE mode, cache and in-flight defaults | include/basalt/models/qwen4exp/kernels/ngram.hpp:133-151; include/basalt/models/qwen4exp/options.hpp:20-22 |
+| Container-aware RAM inputs and resident floor | src/models/qwen4exp/load/resident_plan.cpp:216-260 |
+| Host complement, pinning, file cache and CPU topology inputs | src/models/qwen4exp/load/resident_plan.cpp:260-290 |
+
