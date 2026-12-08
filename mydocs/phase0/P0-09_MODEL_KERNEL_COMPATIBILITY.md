@@ -25,7 +25,7 @@ GLM-5.3-Flash and DeepSeek-V4.1 remain confirmed exclusions. ERNIE-5.5, Hy4-flas
 | Hyper-connections | Standard pack uses FP8 E4M3 rows and BF16 scales | A3B `gr_read` and `fused_gr` route to `hc_fp8_mix_read(T=1)`; the non-TMA stream path uses block-scaled MXFP8 MMA | Replace block-scaled MMA with Ada per-tensor FP8 MMA or validated dequantized fallback; HC8 cluster is a separate alternate route | **CONFIRMED mandatory P0 gap**; preserve pack format and scale semantics |
 | GDN | 30 layers, recurrent state and middle-chain | Fused mid-chain probe is major==12; ordinary recurrence wrappers still choose cluster RecK/SegK below SM90 despite split APIs | Route all A3B normal/segmented paths to split recurrence on SM89; keep persistent fusion disabled | **CONFIRMED dispatch gap**; state parity and unfused pipeline pending |
 | QSA | 10 layers, indexer, sparse KV selection and attention | A3B uses regular 2048-wide projections; TF32/BF16 scoring accepts CC8+; clustered top-k requires major>=9 and compatible PTX/binary, then falls back to one-CTA top-k | Prompt/decode attention uses ordinary FP16 MMA and `cp.async`; no dedicated A3B cluster/TMA port is indicated | **SOURCE-CONFIRMED Ada candidates**; QSA block-ID parity and full KV lifecycle remain pending |
-| KV | FP16 baseline, INT8 target | KV Q4/Q8/K8V5/stream kernels | FP16/INT8 intended initial paths; dispatch and append/read lifecycle need audit | **PARTIAL** |
+| KV | FP16 baseline, INT8 target; 10 QSA layers | FP16/INT8 append and gather use ordinary CUDA kernels; INT8 uses 64-value groups and FP16 scales; mode 1 is explicit pinned-host streaming | Source-mapped Ada candidate; K/V floors are 20,480 B/token FP16 and 10,560 B/token INT8 across QSA layers | **PARTIAL**; physical append/resolve/gather/session parity and mode-1 PCIe validation pending |
 | PLE | IQ4_NL n-gram table, SSD or RAM-backed | PLE and ngram loaders/readers | Likely format-compatible; movement/performance and exact A3B path to validate | **PARTIAL** |
 | Output head / embedding | INT8 output head, Q8_0 embedding | head/embedding kernels | Arithmetic formats feasible; verify non-TMA route | **PARTIAL** |
 | Sampling | Greedy/sampling | Cluster greedy path plus ordinary block argmax fallback | Ordinary fallback exists below SM90 | **LIKELY feasible**; validate A3B output parity |
@@ -45,7 +45,7 @@ The first pass should use the following controlled profile:
 - KV: FP16 correctness baseline, then INT8.
 - PLE: record separate `direct` and `ram` configurations.
 - Expert placement: bounded VRAM cache with CPU fallback reporting; do not assume all experts resident.
-- Context: small correctness context first, then increasing measured stages. 262K and 1M are later gates.
+- Context: small correctness context first, then increasing measured stages. 262K and 1M are later gates. A3B QSA K/V alone requires 5 GiB FP16 or 2.578 GiB INT8 at 262K; at 1M it requires 20 GiB FP16 or 10.3125 GiB INT8 before indexer/state/scratch. Fully resident 1M FP16 is excluded for the 24 GB RTX 4090 target.
 - Outputs: fixed tokenized prompt fixtures and recorded tokenizer/chat protocol version.
 
 The exact command and test fixture hashes belong in the validation report when implementation is authorized.
