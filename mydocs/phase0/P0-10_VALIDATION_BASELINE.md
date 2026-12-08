@@ -1,0 +1,114 @@
+# P0-10 — Validation, Accuracy and Performance Baseline
+
+**Status:** IN_PROGRESS — test entry points and acceptance method are documented; physical SM89 measurements do not yet exist in this investigation.  
+**Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`.
+
+## 1. Current evidence limits
+
+The current hosted CI configures x64 for SM120 and Arm64 for SM121. The hosted runner has no GPU; its CTest lane excludes GPU-labelled tests. A green hosted CI result therefore cannot prove SM89 device execution.
+
+Relevant inventory: `P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md`.
+
+No new SM89 configure/build/test/benchmark/inference command has been run in this documentation phase. Do not report any SM89 test or performance result until an actual device run produces a reproducible artifact.
+
+## 2. Validation layers
+
+| Layer | Purpose | Required evidence |
+|---|---|---|
+| Configure/build | Verify the architecture and target split | Full configure log, generated architecture list, compile commands, link result |
+| CPU tests | Protect parsing, loader metadata, planners, expert layout and fallback logic | Test names, counts, results and skipped-test reasons |
+| Kernel parity | Validate each replacement kernel | Exact input seed/geometry, baseline implementation, CPU/reference output, max abs/rel and RMS error |
+| GPU sanitizer | Catch illegal memory, synchronization and race behavior | Compute Sanitizer memcheck, racecheck, synccheck and initcheck where applicable |
+| Model loading | Validate exact A3B Basalt pack | File hash, section metadata, tensor counts, scale-tail checks, allocation report |
+| Text inference | Validate full end-to-end model | Fixed prompts, tokenizer/protocol version, greedy output, logits/KLD and session results |
+| Serving lifecycle | Validate prompt/decode/verify and multi-request behavior | One-slot baseline first, then concurrency and reset/restore cases |
+| Performance | Quantify usefulness on RTX 4090 | Prefill tokens/s, first-token latency, decode tokens/s, per-window latency, p50/p95, VRAM/RAM and CPU-tier share |
+| Regression | Preserve Blackwell behavior | Existing SM120 and SM121 build/test baselines and before/after comparisons |
+
+## 3. Reference and parity rules
+
+1. Compare a changed Ada kernel against the current Basalt kernel or a deliberately chosen CPU/reference implementation. State which reference applies to each operation.
+2. Use the exact A3B geometry and actual data formats; synthetic shapes alone do not close model integration.
+3. Keep a fixed random seed for kernel parity and store the generated input or its reproducible recipe.
+4. Report maximum absolute error, maximum relative error, RMS error and a metric appropriate to the operation (for example attention output, recurrent state, expert row or logits).
+5. Record reduction order, accumulation dtype and activation quantization as part of the comparison contract.
+6. Compare model quality on the same pack and same tokenized prompts. Record tokenizer/chat template, KV precision, PLE mode and expert placement.
+7. Do not compare different pack quantizations as if the GPU port were the only changing variable.
+
+## 4. Qwen4-A3B initial pass criteria
+
+### Build and device selection
+
+- Configure a primary SM89 build without enabling peer-GPU mode.
+- Runtime identifies RTX 4090 as a supported primary device.
+- Runtime must reject an unsupported primary device explicitly.
+- Existing SM120/SM121 architecture settings and specialized targets remain unchanged.
+
+### Kernel correctness
+
+- Every mandatory TMA/cluster/DSM dependency has an Ada path or an explicit unsupported/optional status.
+- Direct Blackwell FP4 block-scaled MMA is never launched on SM89.
+- NVFP4 prefill runs through MMQ and retains expert scale-tail semantics.
+- NVFP4 decode uses a verified non-TMA route or a measured CPU fallback; no TMA mode is selected on Ada.
+- QSA indexer/top-k IDs, GDN recurrent state, KV append/read and expert outputs pass parity at A3B geometry.
+- No sanitizer error in the tested mandatory paths.
+
+### Model and serving correctness
+
+- Load the exact published A3B NVFP4 pack without model-weight rewriting.
+- Complete text prompt → prefill → decode → session continuation → reset.
+- Ordinary decode passes with MTP/DFlash2 disabled.
+- Greedy output and logits are compared against a recorded reference.
+- PLE works in both direct-I/O and RAM modes.
+- GPU/CPU expert tier transitions do not change expert identity or scale-tail values.
+
+### Initial context and performance
+
+- Establish a small-context correctness baseline first.
+- Test 8K, 32K, 128K, 262K and larger contexts as memory permits; 1M is a separate stretch gate, not an initial promise.
+- Report first-token latency, prefill throughput, steady decode throughput, window latency, p50/p95 and total wall time.
+- Report peak/steady VRAM, host RAM, PLE RAM, expert residency, CPU-served rows and PCIe transfer volume.
+- Performance is reported, not passed by an arbitrary cross-GPU number. A required threshold must be set from the project goal and measured baseline before optimization acceptance.
+
+## 5. Existing test and benchmark entry points
+
+- CTest configuration uses `BUILD_TESTING=ON`; CPU and GPU tests carry labels.
+- Hosted CPU gate currently runs `ctest --test-dir build -L cpu -LE avx512 -j 4 --output-on-failure --timeout 300`.
+- Server tests: `python -m pytest serve/tests -n auto --dist worksteal -q`.
+- Converter tests: `python -m unittest discover -s tools/convert -p "test_*.py"`.
+- Standard performance driver: `basalt-bench`.
+- Quality measurement: `basalt-bench --quality ...` and the existing quality scoring tools.
+- Optional kernel microbench targets are enabled separately with `BASALT_BUILD_BENCH`.
+
+These are source-inventoried entry points, not commands executed for this report. The exact build/test command set should be frozen after the Phase 1 CMake design is known.
+
+## 6. Required evidence package for each implementation task
+
+Each changed kernel or dispatch item must provide:
+
+- Task ID and commit SHA.
+- Source path/symbol before and after.
+- GPU name, compute capability, driver, CUDA toolkit/compiler version.
+- Exact configure/build command and architecture list.
+- Test command, test target, pass/fail/skip counts.
+- Test fixture/model pack hashes.
+- Kernel geometry, dtype/format and seed.
+- Accuracy/parity metrics.
+- Latency/bandwidth/throughput measurements.
+- VRAM/RAM/scratch/tier measurements.
+- Known limitations and fallback behavior.
+
+## 7. P0-10 closure conditions
+
+- [ ] Enumerate all model/kernel tests for A3B and Qwen4Exp.
+- [ ] Separate tests that can run in hosted CI from physical-SM89 tests.
+- [ ] Map CPU reference/parity tests to each replacement kernel.
+- [ ] Freeze A3B pack and prompt fixture hashes.
+- [ ] Define numeric tolerances per operation from existing tests or a documented reference.
+- [ ] Define measurement configurations for one-GPU/one-slot and memory tiers.
+- [ ] Preserve SM120/SM121 regression build/test evidence.
+- [ ] Do not fill missing performance values with estimates.
+
+## 8. Evidence boundary
+
+This document defines validation design using the current source and existing test inventory. It contains no newly executed SM89 results, no inferred benchmark numbers, and no implementation authorization.
