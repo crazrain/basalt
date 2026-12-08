@@ -14,6 +14,20 @@
 - Execute tasks in order, one bounded task at a time.
 - Do not start Phase 1 until P0-11 is reviewed and the user explicitly authorizes implementation.
 
+## 1.1 Confirmed first-port model scope
+
+The first SM89 support target is **Qwen3.8-Flash-Next using the current Basalt `qwen4exp` architecture path**. Treat the checkpoint as the first acceptance target for that architecture path, not as a separate architecture alongside Qwen4Exp.
+
+- GLM-5.3-Flash and DeepSeek-V4.1 are **confirmed excluded** from the first-port target.
+- ERNIE-5.5, Hy4-flash and Gemma 4 are deferred, not rejected.
+- Inkling 2 remains undecided; its Cluster attention finding is not an exclusion decision.
+- Qwen3.8-27B and other Qwen architectures are not implicitly included.
+- Initial acceptance is language/text inference. Vision and multimodal input are separate scope decisions.
+- MTP/speculative draft execution may be deferred only if the selected checkpoint and ordinary decode contract permit it. PLE must remain in scope wherever required by the checkpoint.
+- Existing findings for excluded/deferred models remain in the evidence archive; they must not expand the first-port implementation critical path.
+
+The scope decision narrows implementation priority, not the evidence obligations for shared runtime components or preservation of SM120/SM121 behavior.
+
 ## 2. Task status
 
 Allowed statuses: `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETE`, `NEEDS_REVIEW`.
@@ -183,13 +197,14 @@ Exit condition: every cross-tier movement has a documented producer, consumer, s
 ### P0-09 — Model-to-kernel compatibility matrix
 **Purpose:** Connect actual model requirements to the source inventory.
 
-Priority models:
-- Qwen4-35B-A3B
-- Qwen3.8-Flash-Next
-- Qwen3.8-27B
-- DeepSeek-V4.1-Flash
-- Hy4-flash
-- GLM-5.3-Flash
+Priority models and dispositions:
+- **Primary:** Qwen3.8-Flash-Next on the current `qwen4exp` architecture path.
+- **Excluded from first-port target:** GLM-5.3-Flash and DeepSeek-V4.1 (confirmed).
+- **Deferred, not rejected:** ERNIE-5.5, Hy4-flash and Gemma 4.
+- **Undecided:** Inkling 2; do not record it as excluded.
+- **Not implicitly included:** Qwen3.8-27B, Qwen4-35B-A3B and other Qwen architectures/checkpoints until their exact architecture/configuration mapping is established.
+
+For the primary target, separate mandatory language-model execution from optional MTP/speculative decoding and separately scoped vision/multimodal components. Keep PLE in scope wherever required by the checkpoint.
 
 For each model, inspect repository adapters/configuration and record:
 - Architecture and layer structure.
