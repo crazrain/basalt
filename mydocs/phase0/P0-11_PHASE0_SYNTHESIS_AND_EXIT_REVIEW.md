@@ -15,7 +15,7 @@ The first usable target is deliberately narrow:
 - Standard Qwen4-A3B Basalt pack; retain native NVFP4 routed-expert storage and scale tails.
 - Prefill NVFP4 via MMQ (Q8_1 activations and INT8 Tensor Core).
 - Decode NVFP4 via the source-confirmed A3B generic grouped route (Q8_1 + DP4A) on the 2048×512 expert geometry.
-- FP16 KV correctness baseline, then INT8 KV.
+- FP16 KV correctness baseline, then INT8 KV. Treat QSA mode 0 (fully resident) and mode 1 (pinned-host streaming) as separate configurations; no claim that the 1M K/V floor fits the RTX 4090.
 - Bounded expert VRAM residency with explicit CPU-tier reporting; PLE storage mode measured separately.
 - MTP/DFlash2, vision/video, peer-GPU, long-context stretch and dedicated Blackwell FP4 acceleration are separate gates.
 
@@ -113,7 +113,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | R-07 | Critical | GDN ordinary recurrence wrappers still choose cluster RecK/SegK while those device bodies are excluded below SM90 | Split recurrence APIs exist but are selected only in specific caller branches | Route all SM89 normal and segmented A3B recurrence through split kernels; verify state parity |
 | R-08 | Critical | Standard A3B HC FP8 stream path uses block-scaled MXFP8 MMA even though T=1 avoids TMA | `hc_fp8_mix_read` is mandatory for the standard FP8 pack; Ada supports per-tensor but not block-scaled FP8 | Implement standard E4M3 MMA or validated fallback; preserve segment/row scales |
 | R-09 | High | HC8 alternate fallback launches Cluster operations | Standard FP8 pack normally avoids HC8; fallback/alternate pack could enter it | Keep HC8 inaccessible on SM89 unless an Ada implementation is selected |
-| R-10 | High | KV and PLE lifecycle not fully validated | FP16/INT8 KV; IQ4_NL PLE source paths exist | Close append/read/resolve and direct/RAM PLE correctness |
+| R-10 | High | QSA KV lifecycle, pinned-host streaming and long-context capacity are not physically validated | Mode 0 full-VRAM and mode 1 pinned-host streaming are source-mapped; 1M K/V floor is 20 GiB FP16 or 10.3125 GiB INT8 across 10 layers | Validate FP16/INT8 append/gather/session parity, streaming resolve/copy/counters, pinned RAM use, PCIe latency and full memory ledger; do not claim 1M full-resident FP16 |
 | R-11 | High | 24 GB memory fit is unknown | Tiering is source-mapped, not measured | Measure VRAM/RAM/PCIe/SSD and context/slot configuration |
 | R-12 | High | Hosted CI is not a physical SM89 GPU validator | Existing CI primarily covers CPU tests and architecture packaging | Add authorized physical RTX4090 validation and retain SM120/121 regression |
 | R-13 | Medium | Flash-Next and optional features can expand scope | `kFlash` and A3B have distinct model shapes and pack contracts | Keep Flash-Next, drafting, vision/video and long context outside first A3B gate |
@@ -129,7 +129,7 @@ Some kernel tasks can be developed independently, but model-level acceptance mus
 | A3B tensor formats and loader-to-kernel contracts | OPEN — P0-05 IN_PROGRESS |
 | QSA/GDN/KV prefill/decode state lifecycle | OPEN — P0-06 IN_PROGRESS |
 | A3B routed MoE and expert tier end-to-end | OPEN — P0-07 IN_PROGRESS |
-| Memory ownership, copy completion and capacity model | OPEN — P0-08 IN_PROGRESS |
+| Memory ownership, copy completion and capacity model, including QSA KV floors and pinned streaming | OPEN — P0-08 IN_PROGRESS |
 | Every mandatory A3B model operation linked to an Ada path | OPEN — P0-09 IN_PROGRESS |
 | Reproducible CPU/SM89/SM120/SM121 validation plan | OPEN — P0-10 IN_PROGRESS |
 | Final blockers, implementation dependencies and exit recommendation | OPEN — P0-11 IN_PROGRESS |
