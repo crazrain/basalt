@@ -472,6 +472,6 @@ This is a separate P0 issue from decode's `rec_kernel`/split dispatch. A working
 - **Implication:** the standard `head_i8` storage format remains P0 and must not be requantized. The SM89 work is a build/dispatch split for its DP4A GEMV route, plus an explicit policy/test for `T > 8`; it is not a replacement for the whole output head.
 
 Official architecture references:
-- [PTX ISA 9.2 — warp-level MMA target notes](https://docs.nvidia.com/cuda/archive/13.2.0/parallel-thread-execution/index.html): the E4M3/E5M2 alternate input MMA requires SM89, whereas `.kind`, `.block_scale` and `.scale_vec_size` require the Blackwell architecture-specific target.
-- [PTX ISA 9.2 — async-copy and cluster target notes](https://docs.nvidia.com/cuda/archive/13.2.0/parallel-thread-execution/index.html): `.cluster` scope and tensor-map bulk-copy paths are SM90+ features.
+- [PTX ISA 9.5 — warp-level MMA target notes](https://docs.nvidia.com/cuda/parallel-thread-execution/): `.e4m3` / `.e5m2` alternate floating-point MMA requires `sm_89`; `.kind` / `.block_scale` qualifiers require `sm_120a` (with the native `mxf4nvf4` / `mxf4` forms explicitly limited to `sm_120a` and `sm_121a`). This distinction is why standard per-tensor FP8 MMA remains an Ada candidate while the current block-scaled FP8/NVFP4 instructions do not.
+- [PTX ISA 9.5 — fence and mbarrier target notes](https://docs.nvidia.com/cuda/parallel-thread-execution/): `.cluster` scope and `.op_restrict` on `fence` require `sm_90`; `mbarrier.init.shared::cta` itself requires `sm_80`.
 - [CUDA compute capability table](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html): CC 8.9 supports at most 99 KiB opt-in shared memory per block.
