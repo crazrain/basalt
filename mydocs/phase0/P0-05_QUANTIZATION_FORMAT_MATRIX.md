@@ -2,7 +2,7 @@
 
 **Status:** IN_PROGRESS — the Qwen4-35B-A3B pack contract and its principal NVFP4 routes are source-confirmed; the complete format-to-launcher matrix still needs call-site closure.  
 **Source baseline:** `03e897d4d5534075733607eddce2e04832d4c213`  
-**Scope:** Qwen4-35B-A3B (`qwen4exp`, `kA3b`) first. Flash-Next is a separate follow-up track.
+**Scope:** Qwen4-35B-A3B (`qwen4exp`, `kA3b`) first. Flash-Next is a separate follow-up track. Detailed implementation units are in [PHASE_1_KERNEL_TASK_BREAKDOWN.md](../PHASE_1_KERNEL_TASK_BREAKDOWN.md), especially PH1-04, PH1-06, PH1-07, PH1-09 and PH1-13.
 
 ## 1. Decision summary
 
