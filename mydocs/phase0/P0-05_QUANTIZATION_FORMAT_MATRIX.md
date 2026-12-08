@@ -164,7 +164,7 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 | Format | Present in A3B pack | Existing source path | SM89 disposition | First-port requirement |
 |---|---:|---|---|---|
 | NVFP4 routed experts | Yes | Prefill MMQ; decode grouped native kernels; CPU AVX2/AVX-512 | **Feasible with dispatch work; physical GPU validation pending** | Keep pack bytes; MMQ for prefill; gate direct FP4; validate decode and CPU tier |
-| INT8 dense rows — decode | Yes | `kNativeI8Row` + Dense-SK Q8_1/DP4A for eligible K=2048/4096 | **Source-confirmed Ada candidate**; physical parity pending | Enumerate all A3B decode projections; shared-expert K=512 is outside that predicate |
+| INT8 dense rows — decode | Yes | Dense-TC wrapper → Dense-SK Q8_1/DP4A for eligible K=2048/4096; shared expert uses `shared_expert` / `native_mmvq` Q8_1 path at K=512 | **Source-confirmed candidate routes**; physical parity pending | Validate Dense-SK gates and the separate K=512 native-MMVQ shared expert route |
 | INT8 dense rows — prompt | Yes | `dense_proj()` → `Gemm::i8_multi()` → `gemm_segmented()`; DP4A at T<=8, TMA GEMM above 8 | **Confirmed SM89 build/dispatch gap** | Extract Ada DP4A and provide a no-TMA long-chunk path; PH1-18 |
 | INT8 output head (`head_i8`) | Yes | W8A8: T<=8 DP4A GEMV; T>8 TMA GEMM | **Short-window Ada arithmetic candidate; build split is a blocker** | Build GEMV-only code for SM89; protect TMA GEMM; define T>8 policy |
 | FP8 HC rows — prompt/decode | Yes | Prompt: `hc_read_f8` and `gr_up_mix_f8` per-tensor/CTA candidates, but down uses `fp8_a8_gemm_f32` TMA/block-scale. Decode: `hc_fp8_mix_read` block-scaled MXFP8 | **Confirmed prompt down and decode mix gaps; read/up candidates exist** | Keep E4M3 + scale representation; add per-tensor Ada down and decode paths; PH1-04 |
@@ -201,3 +201,11 @@ The first implementation must preserve these invariants:
 ## 7. Evidence boundary
 
 All source locators in this report refer to `03e897d4d5534075733607eddce2e04832d4c213`. Model documentation and source establish stored formats and candidate paths, not successful SM89 execution. No C/C++/CUDA source, CMake, workflow, model artifact or runtime setting was changed. No configure, build, test, benchmark, sanitizer or inference command was run.
+
+### F05-14 — A3B shared-expert decode K=512 is a separate native-MMVQ path
+
+- **Status:** CONFIRMED source-level call path; SM89 execution/quality validation pending.
+- **Sources:** `tools/convert/qwen4moe_spec.py:22,25`; `src/models/qwen4exp/decode/layer.cpp:338-365`; `src/models/qwen4exp/decode/verify/record_layer.cpp:467-489`; `src/models/qwen4exp/kernels/shared_expert.cu:107-149,175-192,278-296`; `include/basalt/kernels/native_mmvq.hpp`.
+- **Observed geometry:** A3B uses hidden width 2048 and shared-expert intermediate width 512. The shared-expert down operation is therefore a 512→2048 product.
+- **Observed decode path:** ordinary single-token `moe_shared()` calls `shared_expert()`; verifier calls `shared_expert_multi()` or `shared_expert_multi_rows()`. The shared-expert implementation quantizes the gate/up result to Q8_1 and uses `native_mmvq()` for the down matrix when the native format is available; it does not route this operation through Dense-SK.
+- **Implication:** keep the shared-expert K=512 decode path separate from ordinary Dense-SK. Validate the exact per-layer native formats and Q8_1 MMVQ kernels on SM89; do not infer that Dense-SK must support K=512.
