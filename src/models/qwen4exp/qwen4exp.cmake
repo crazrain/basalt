@@ -70,7 +70,9 @@ target_include_directories(model_qwen4exp_hc_fp8_mix PUBLIC ${CMAKE_CURRENT_SOUR
 target_link_libraries(model_qwen4exp_hc_fp8_mix PUBLIC fp8_tma $<LINK_ONLY:kernels>)   # native_quantize_q8_1 (not its compile flags)
 target_link_libraries(model_qwen4exp_kernels PUBLIC kernels kernels_cpu model_qwen4exp_hc_fp8_mix prefill_i8)
 else()
-target_link_libraries(model_qwen4exp_kernels PUBLIC kernels kernels_cpu)
+# Ada: no E4M3 copies; has() false routes every caller to the plain chain's fallbacks
+target_sources(model_qwen4exp_kernels PRIVATE src/models/qwen4exp/kernels/hc_fp8_mix_ada.cpp)
+target_link_libraries(model_qwen4exp_kernels PUBLIC kernels kernels_cpu prefill_i8)
 endif()
 
 # The composed layer: layer and session, the verify windows, the MTP drafter, the conversation state.
@@ -124,11 +126,7 @@ add_library(model_qwen4exp_engine STATIC src/models/qwen4exp/decode/layer.cpp sr
   src/models/qwen4exp/conversation/conversation_snapshot.cpp
   src/models/qwen4exp/conversation/conversation_state.cpp)
 target_include_directories(model_qwen4exp_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-if(NOT BASALT_ADA_MAIN)
 target_link_libraries(model_qwen4exp_engine PUBLIC core model tiers model_qwen4exp_kernels kernels_cpu window_gemm ${_gpu_runtime_target})
-else()
-target_link_libraries(model_qwen4exp_engine PUBLIC core model tiers model_qwen4exp_kernels kernels_cpu ${_gpu_runtime_target})
-endif()
 
 # The prompt path: batched prompt processing (tensor-core GEMMs through cuBLAS).
 add_library(model_qwen4exp_prefill STATIC src/models/qwen4exp/prefill/gemm.cu src/models/qwen4exp/prefill/kernels.cu
@@ -159,5 +157,9 @@ add_library(model_qwen4exp_prefill STATIC src/models/qwen4exp/prefill/gemm.cu sr
   src/models/qwen4exp/prefill/expert_stream.cpp
   src/models/qwen4exp/prefill/combine.cpp
   src/models/qwen4exp/prefill/handoff.cpp)
+if(BASALT_ADA_MAIN)
+# Ada: the FP4 fused experts and the FP8 dense projections are sm_120a; these route / refuse
+target_sources(model_qwen4exp_prefill PRIVATE ${CMAKE_SOURCE_DIR}/src/prefill/moe_fp4_ada.cpp ${CMAKE_SOURCE_DIR}/src/prefill/fp8_gemm_ada.cpp)
+endif()
 target_include_directories(model_qwen4exp_prefill PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${_gpu_include_directories})
 target_link_libraries(model_qwen4exp_prefill PUBLIC model_qwen4exp_engine ${_gpu_blas_target} CUDA::cublasLt ${_gpu_runtime_target})

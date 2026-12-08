@@ -10,7 +10,8 @@
 #include <cuda_runtime.h>
 
 #if defined(__CUDACC_VER_MAJOR__) && \
-    (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2))
+    (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2)) && \
+    (!defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 1000)   // the direct cvts are Blackwell instructions
 #define BASALT_CVT_BF16X2_NARROW 1
 #else
 #define BASALT_CVT_BF16X2_NARROW 0

@@ -48,6 +48,9 @@ struct Seg {
 };
 struct Args {
     TmaDesc tm[1 + kMaxSegments];   // activations, then each segment's weights
+    const void* abase;              // the plain bases and the shared column count: Ada's cp.async staging
+    const void* wbase[1 + kMaxSegments];
+    int64_t cols;
     Seg seg[kMaxSegments];
     const float* a_scale;           // [tokens]
     int* part;                      // split K: the splits' int32 sums [split][tokens][part_ld] (each segment's rows from its
@@ -108,14 +111,23 @@ __device__ __forceinline__ void mb_init(unsigned long long* b, unsigned n) {
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(su(b)), "r"(n) : "memory");
 }
 __device__ __forceinline__ void mb_wait(unsigned long long* b, unsigned phase) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("{\n.reg .pred d;\nw_%=:\nmbarrier.try_wait.parity.shared::cta.b64 d, [%0], %1, %2;\n@d bra e_%=;\nbra w_%=;\ne_%=:\n}\n"
                  ::"r"(su(b)), "r"(phase), "r"(0x989680u) : "memory");
+#else
+    asm volatile("{\n.reg .pred d;\nw_%=:\nmbarrier.test_wait.parity.shared::cta.b64 d, [%0], %1;\n@d bra e_%=;\nbra w_%=;\ne_%=:\n}\n"
+                 ::"r"(su(b)), "r"(phase) : "memory");
+#endif
 }
 __device__ __forceinline__ void mb_arrive(unsigned long long* b) {
     asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" ::"r"(su(b)) : "memory");
 }
 __device__ __forceinline__ void mb_expect(unsigned long long* b, unsigned bytes) {
+#if __CUDA_ARCH__ >= 900
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(su(b)), "r"(bytes) : "memory");
+#else
+    (void) b; (void) bytes;   // the cp.async staging path arrives when its copies land, so no tx count
+#endif
 }
 __device__ __forceinline__ void tma2d(void* dst, const TmaDesc* map, int k, int row, unsigned long long* bar) {
     asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
@@ -123,6 +135,17 @@ __device__ __forceinline__ void tma2d(void* dst, const TmaDesc* map, int k, int 
 }
 // the TMA 128-byte swizzle of a [rows][128] tile
 __device__ __forceinline__ int sw(int row, int byte) { return row * BK + (byte ^ ((row & 7) << 4)); }
+#if __CUDA_ARCH__ < 900
+// Ada has no tensor copy: a warp stages the [rows][BK] tile at (row, k) with cp.async, in the TMA's swizzled layout
+__device__ __forceinline__ void stage2d(unsigned char* dst, const unsigned char* base, int64_t cols, int k, int row0,
+                                        int rows, int lane) {
+    for (int i = lane; i < rows * (BK / 16); i += 32) {
+        const int r = i / (BK / 16), c = (i % (BK / 16)) * 16;
+        asm volatile("cp.async.cg.shared.global [%0], [%1], 16;"
+                     ::"r"(su(dst + sw(r, c))), "l"(base + (int64_t) (row0 + r) * cols + k + c) : "memory");
+    }
+}
+#endif
 
 template <class C>
 __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ Args p) {
@@ -182,10 +205,13 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
             mb_init(full + s, 1);
             mb_init(empty + s, C::WT * C::WR);
         }
+#if __CUDA_ARCH__ >= 900
         asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#endif
     }
     __syncthreads();
     if (threadIdx.x < 32) {
+#if __CUDA_ARCH__ >= 900
         if (threadIdx.x == 0) {
             int n = 0;   // the stages issued so far: the ring's slot and phase run on across pieces
             for_pieces([&](const Piece& pc) {
@@ -198,6 +224,24 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
                 }
             });
         }
+#else
+        // Ada: the warp stages each stage with cp.async (the map's geometry is the launch's plain pointers), and
+        // lane 0's arrival stands in for the tx count once every lane's copies have landed.
+        int n = 0;
+        for_pieces([&](const Piece& pc) {
+            for (int kt = 0; kt < pc.kn; ++kt, ++n) {
+                const int st = n % C::ST;
+                mb_wait(empty + st, 1u ^ ((n / C::ST) & 1u));
+                stage2d(act + st * C::BT * BK, (const unsigned char*) p.abase, p.cols, (pc.kt0 + kt) * BK, pc.tok0, C::BT,
+                        threadIdx.x);
+                stage2d(wt + st * C::BR * BK, (const unsigned char*) p.wbase[pc.si], p.cols, (pc.kt0 + kt) * BK, pc.row0,
+                        C::BR, threadIdx.x);
+                asm volatile("cp.async.wait_group 0;" ::: "memory");
+                __syncwarp();
+                if (threadIdx.x == 0) mb_arrive(full + st);
+            }
+        });
+#endif
         return;
     }
     const int tid = threadIdx.x - 32, lane = tid & 31, warp = tid >> 5, wtk = warp / C::WR, wrw = warp % C::WR;
@@ -235,7 +279,9 @@ __global__ void __launch_bounds__(C::NT, 1) gemm_kernel(const __grid_constant__ 
                                bf[slot][mr][1]);
             }
             // the stage's reads (generic proxy) are ordered before the producer's async-proxy refill
+#if __CUDA_ARCH__ >= 900
             asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+#endif
             // release once every lane of the warp has finished its shared reads
             __syncwarp();
             if (lane == 0) mb_arrive(empty + st);
@@ -497,10 +543,13 @@ void launch(const Segment* seg, int nseg, int64_t w_cols, const void* act, int64
     }
     Args p{};
     tmap(&p.tm[0], act, tokens, w_cols, C::BT);
+    p.abase = act;
+    p.cols = w_cols;
     int tiles = 0;
     for (int i = 0; i < nseg; ++i) {
         const Segment& s = seg[i];
         tmap(&p.tm[1 + i], s.w, s.rows, w_cols, C::BR);
+        p.wbase[1 + i] = s.w;
         p.seg[i] = {s.scales ? s.scales : plane_scales(const_cast<void*>(s.w), s.rows, w_cols), s.dst, s.ld_dst, (int) s.rows,
                     tiles, nullptr, p.part_ld};
         tiles += (int) ((s.rows + C::BR - 1) / C::BR);

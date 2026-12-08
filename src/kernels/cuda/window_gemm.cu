@@ -268,7 +268,12 @@ const Kernel& kernel_for(const Call& c, int nt) {
     if (c.fmt == Format::F8) return detail::f8(f8_warps(c), nt);
     if (c.fmt == Format::Bf16) return detail::bf16(nt);
     if (c.fmt == Format::Q8) return detail::q8(nt);
+#if BASALT_CUDA_CC < 120
+    refuse("NVFP4 (the codes need sm_120a)", c);
+    return detail::bf16(nt);   // unreachable: the Ada build does not link the NVFP4 kernels
+#else
     return swiglu ? detail::nvfp4_swiglu(nt) : detail::nvfp4(nt);
+#endif
 }
 
 }  // namespace

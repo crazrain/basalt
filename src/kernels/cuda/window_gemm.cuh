@@ -94,9 +94,18 @@ __device__ __forceinline__ unsigned s8x2_bf16(unsigned x) {
     return h;
 }
 __device__ __forceinline__ unsigned bf16x2_mul(unsigned a, unsigned b) {
+#if __CUDA_ARCH__ >= 900
     unsigned d;
     asm("mul.rn.bf16x2 %0, %1, %2;" : "=r"(d) : "r"(a), "r"(b));
     return d;
+#else
+    // Ada has no bf16x2 arithmetic: the two products in float, rounded into a bf16x2 pair
+    const float al = __uint_as_float(a << 16), ah = __uint_as_float(a & 0xffff0000u);
+    const float bl = __uint_as_float(b << 16), bh = __uint_as_float(b & 0xffff0000u);
+    unsigned d;
+    asm("cvt.rn.bf16x2.f32 %0, %1, %2;" : "=r"(d) : "f"(ah * bh), "f"(al * bl));
+    return d;
+#endif
 }
 __device__ __forceinline__ uint4 ld_nc16(const void* p) {
     uint4 v;
