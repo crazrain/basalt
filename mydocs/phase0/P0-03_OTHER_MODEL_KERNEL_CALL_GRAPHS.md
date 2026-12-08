@@ -117,7 +117,7 @@ Key evidence:
 **SM89 evidence and caveat**
 - The adapter declares `peer_ada=true`; comment says the model has one peer holding experts and no prompt stage or layer split.
 - The ten model CUDA files themselves inherit the primary architecture; the PEER_ADA codegen list does not add model-specific GLM CUDA TUs. The peer expert path uses the generic PeerExperts grouped kernel infrastructure, not a distinct GLM SM89 kernel.
-- `kpool.cu` has TMA source markers; P0-04 must determine which branches are architecture-guarded and what fallback applies.
+- `kpool.cu` was later inspected directly in P0-04: its three pooled-indexer kernels are ordinary CTA kernels, and no TMA, Cluster or distributed shared-memory operation was found in that file. This supersedes the earlier broad marker note.
 
 Key evidence:
 - `src/models/glm5next/forward.cpp:1010-1028,1068-1118,1426-1503`, SHA `39c08756838b0a79c117ea7419486468bce1c341`.
