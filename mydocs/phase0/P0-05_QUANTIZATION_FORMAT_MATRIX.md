@@ -99,6 +99,21 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - **Observed:** A3B's standard HC FP8 rows are routed through `hc_fp8_mix_read`. The A3B wrapper invokes it with `T=1` for each token; this uses the stream path rather than the wider-window TMA path. The stream path nevertheless executes `mma_fp8_e4m3`, which is encoded as block-scaled MXFP8 (`kind::mxf8f6f4.block_scale`), not Ada's ordinary per-tensor FP8 MMA.
 - **Implication:** retain the published HC FP8 row format but add an Ada-compatible compute schedule. The implementation must preserve row/segment scales, rounding and accumulation order. A fallback that merely bypasses TMA still reaches the unsupported block-scaled instruction.
 
+### F05-08 — A3B dense INT8 rows map to the existing Dense-SK candidate
+
+- **Status:** CONFIRMED loader/dispatch contract for standard `dense_i8` tensors; physical SM89 validation pending.
+- **Sources:** `src/models/qwen4exp/load/dense_i8.hpp:24-37,108-121`; `src/models/qwen4exp/load/dense_i8.cpp:10-54`; `src/models/qwen4exp/load/weights.cpp:149-166`; `src/models/qwen4exp/kernels/dense_tc.cu:1600-1615,1644-1660`; `src/models/qwen4exp/kernels/dense_sk.cu:24-35,403-420`.
+- **Observed:** `DenseI8::kAlign=256`; code and scale components are rounded to 256-byte offsets; the loader requires input/output dimensions divisible by 128; the A3B loader allocates the data block and Q8_1 scratch with `cudaMalloc`. Dense-TC wrappers select Dense-SK for `kNativeI8Row` before invoking the Dense-TC path.
+- **Implication:** standard A3B 2048-wide INT8 rows satisfy Dense-SK's output-row and alignment contract by construction, subject to the standard window-column bound. Dense-SK uses Q8_1 × INT8 DP4A. The source provides an Ada candidate; validate all A3B projection names and actual SM89 results before closing this item.
+- **Test boundary:** `tests/models/qwen4exp/dense_i8_test.cpp` verifies metadata and placement, not runtime kernel selection or GPU numerical parity.
+
+### F05-09 — HC FP8 storage is independent of the MMA schedule
+
+- **Status:** CONFIRMED pack/loader contract.
+- **Sources:** `src/core/model_file.cpp:536-568`; `src/models/qwen4exp/load/weights.cpp:105-113`; `src/models/qwen4exp/kernels/gr.cu:68-91`.
+- **Observed:** `hc_fp8_read` validates metadata, section offsets, code extents, rows/columns and BF16 scale ranges; the A3B loader places the stored copies.
+- **Implication:** keep E4M3 bytes and BF16 row scales. SM89 work changes the compute schedule, not the stored representation.
+
 ## 4. Initial format compatibility matrix
 
 | Format | Present in A3B pack | Existing source path | SM89 disposition | First-port requirement |
