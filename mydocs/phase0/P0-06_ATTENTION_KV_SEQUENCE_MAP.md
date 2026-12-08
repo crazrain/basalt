@@ -63,12 +63,12 @@ Primary locators: `src/models/qwen4exp/decode/layer.cpp:184-244`; `src/models/qw
 
 ## 3.1 A3B-specific QSA architecture and dispatch findings
 
-**Status:** source-mapped Ada candidate; physical SM89 parity and KV lifecycle remain open.  
+**Status:** source-mapped Ada candidate; physical SM89 parity and KV lifecycle remain open. Prompt-union and BF16 prompt-GDN test requirements are detailed in PH1-14 and PH1-15 of [the Phase 1 task breakdown](../PHASE_1_KERNEL_TASK_BREAKDOWN.md).  
 **Sources:** `src/models/qwen4exp/prefill/qsa.cpp:138-198`; `src/models/qwen4exp/decode/layer.cpp:1290-1342`; `src/models/qwen4exp/kernels/qsa_select.cu:1207-1245,1330-1415`; `qsa_prompt_attn.cu:28-70`; `qsa_decode_attn.cu:27-70`; `qsa_dec_fused.cu:40-80`; `qsa_prompt_attn_body.inc:1-25,460-490`.
 
 ### Projection and shape routing
 
-A3B has `N=2048), so its QSA query/key/value projections use regular `dense_proj`. The optional `qsa_qproj_half` path is selected only when `N==2560`; this SM90+ TMA/mbarrier kernel is therefore not part of the A3B call path. A3B Q/K/V dense INT8-row projections use the Dense-SK candidate from P0-04/P0-05.
+A3B has `N=2048`, so its QSA query/key/value projections use regular `dense_proj`. The optional `qsa_qproj_half` path is selected only when `N==2560`; this SM90+ TMA/mbarrier kernel is therefore not part of the A3B call path. A3B Q/K/V dense INT8-row projections use the Dense-SK candidate from P0-04/P0-05.
 
 The prompt and decode attention wrappers route `kA3bShape` to the `q4_moe` attention body because A3B's query-head count matches that variant. The body uses ordinary FP16 `mma.sync.m16n8k16` and `cp.async` staging. The fused decode helper routes A3B to `q4_flash` only for the matching indexer-dimension specialization; its static assertion covers the indexer dimension, not all Flash-Next model geometry.
 
