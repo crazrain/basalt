@@ -301,7 +301,9 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 - `src/models/qwen4exp/decode/verify/record_qsa.cpp`
 - `src/models/qwen4exp/decode/layer.cpp`
 - `src/models/qwen4exp/prefill/qsa.cpp`
+- `src/models/qwen4exp/kernels/qsa_prompt_union.cu`
 - QSA selector, score, attention and KV kernel translation units enumerated in P0-03
+- New acceptance test: `tests/models/qwen4exp/kernels/qsa_prompt_union_parity.cpp`
 - `src/models/qwen4exp/kernels/qsa_mid.cu` (separate-shape review)
 
 **Implementation intent:**
@@ -315,11 +317,13 @@ Work items PH1-03 through PH1-09 may be developed in parallel branches only afte
 8. Treat QSA mode 0 as fully VRAM resident and mode 1 as explicit pinned-host streaming; mode 1 keeps a full host mirror and resolves misses into a bounded VRAM window with ordinary 16-byte uint4 copy kernels.
 9. Keep experimental Q4/K8V5 and ring mode out of mandatory acceptance unless the standard A3B path selects them.
 10. Stage long contexts only after memory and sparse-KV costs are measured. Across the 10 QSA layers, K/V-only floors are 20,480 B/token for FP16 and 10,560 B/token for INT8; 1M full-resident FP16 is not a target for the 24 GB card.
+11. Add a dedicated prompt-union parity test: existing qsa_prompt_attn_parity.cpp tests qsa_prompt_attn_batch, whereas A3B prefill calls qsa_prompt_attn_union first. Cover union, oversized-union split-D, shared-memory opt-in refusal, per-query fallback and real A3B dispatch.
 
 **Acceptance:**
 - A3B never selects the `N==2560` QSA half-query TMA route.
 - SM89 block-top-k rejects the cluster path before launch and returns the same ordered block IDs through the one-CTA fallback.
 - QSA scoring, prompt/decode attention and Q/K/V projection use the intended A3B shape variants and no TMA/cluster-only body.
+- The A3B prompt-union path has its own FP64/reference parity result, including split-D and forced-resource fallback; the existing qsa_prompt_attn_parity result is not used as a substitute.
 - QSA selected block IDs, KV append/resolve/gather results and attention outputs pass parity.
 - Prompt→decode, chunked prompt→decode, verify→commit and session reset pass at conservative context.
 - FP16 and INT8 KV each have independent correctness and memory evidence.
@@ -424,6 +428,7 @@ Do not set an arbitrary speed threshold before an RTX 4090 baseline exists. Corr
 | `DecMoe::vram=-1` / `native_expert_grouped` | PH1-07 | Keep A3B 2048×512 generic route; inspect alternate writers |
 | `Fmt<40>::vec_dot_nvfp4_q8_1` | PH1-07 | Verify DP4A code and scale tail on SM89 |
 | `qsa_qproj_half` with `N==2560` | PH1-08/12 | Not selected by A3B (N=2048); separate kFlash gate |
+| `qsa_prompt_attn_union` | PH1-08 | A3B prompt caller tries this before per-query fallback; standard FP16 MMA + cp.async | Add dedicated A3B union/split-D parity; current batch-attention parity does not cover this entrypoint |
 | `qsa_block_topk_cluster` | PH1-08 | Runtime major/PTX/binary gate rejects SM89; ordinary CTA top-k fallback must preserve block IDs/order |
 | `kv_append_step` / `kv_append_q8_step` and `kv_gather_step` / `kv_gather_q8_step` | PH1-08 | Ordinary page append/gather; Q8 path stores 64-value FP16 scales and gathers to FP16 scratch |
 | `kv_stream_resolve` / `copy_kernel` | PH1-08/10 | Explicit mode-1 pinned-host streaming; validate slot selection, 16-byte uint4 copies and miss counters on SM89 |
