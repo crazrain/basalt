@@ -165,6 +165,12 @@ void run(const Geo& g, const std::vector<int>& seg, bool use_dst, GdnGate gate, 
 int main() {
     int n_dev = 0;
     if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) return 77;
+    int major = 0;
+    cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+    if (major < 9) {   // the twin under test is the cluster kernel; below sm_90 the split path stands alone
+        std::printf("no clusters on this device: nothing to compare the split path against\n");
+        return 77;
+    }
     cudaStreamCreate(&S0);
     const Geo big{5120, 16, 48}, small{2560, 16, 32};
     const std::vector<std::vector<int>> mixes = {{1, 1}, {5, 3}, {8, 8}, {2, 14}, {16}, {4, 4, 4}, {9, 7}};

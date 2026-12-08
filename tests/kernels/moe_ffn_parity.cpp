@@ -108,6 +108,13 @@ float bf16_to_f(uint16_t b) { return u2f((uint32_t) b << 16); }
 }  // namespace
 
 int main() {
+    int n_dev = 0, major = 0;
+    if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) return 77;
+    cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+    if (major < 9) {   // the tiles under test are the TMA pipeline kernels; Ada refuses them
+        std::printf("the MoE tiles need TMA (sm_90+): nothing to test here\n");
+        return 77;
+    }
     const size_t blob = moe::blob_bytes(H, F), tail_at = moe::tail_offset(H, F);
     const size_t mat_bytes = (size_t) F * (H / 64) * 36;                  // gate (and up, and down: the same size)
     std::printf("qwen35moe expert kernels: hidden %d, expert width %d, %d experts, %d used; blob %zu bytes\n", H, F, E, K, blob);

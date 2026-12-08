@@ -70,6 +70,10 @@ float fb(uint16_t h) {
 int main() {
     int n_dev = 0;
     if (cudaGetDeviceCount(&n_dev) != cudaSuccess || n_dev == 0) return 77;
+    int major = 0;
+    cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, 0);
+    const double old_g_tol = major >= 9 ? 3e-4 : 5e-4,   // the old path's tf32 twin: the fused kernel's bits move below sm_90
+        old_b_tol = major >= 9 ? 3e-5 : 6e-5;
     cudaStreamCreate(&S);
     const int H = 5120, FF = 17408, T = 8;
     {   // rms_norm_rows into a strided output
@@ -220,8 +224,8 @@ int main() {
             report("  gdn_gating_proj g", gg, wg, 3e-4);
             report("  gdn_gating_proj beta", bb, wb, 3e-5);
             std::printf("T = %d  old bf16_rows_dot + gdn_gates:\n", Tc);
-            report("  old g", gg0, wg, 3e-4);
-            report("  old beta", bb0, wb, 3e-5);
+            report("  old g", gg0, wg, old_g_tol);
+            report("  old beta", bb0, wb, old_b_tol);
             if (Tc == 2048) {   // microbench
                 cudaEvent_t e0, e1;
                 cudaEventCreate(&e0); cudaEventCreate(&e1);
