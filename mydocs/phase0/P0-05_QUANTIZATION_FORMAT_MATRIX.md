@@ -92,6 +92,13 @@ The documented Qwen4-A3B converter produces NVFP4 experts. The documented altern
 - **Observed:** native expert layout accounts for the NVFP4 scale tail; AVX-512 and AVX2 multi-token gate/up and down kernels are present.
 - **Implication:** CPU fallback is a real format-compatible path, subject to runtime CPU-feature detection, model geometry, numerical parity and performance validation. Do not present it as an adequate GPU-performance substitute without measurement.
 
+### F05-07 — Standard A3B HC FP8 storage has a block-scaled instruction dependency
+
+- **Status:** CONFIRMED mandatory SM89 implementation gap.
+- **Sources:** `src/models/qwen4exp/kernels/gr.cu:68-91`; `src/models/qwen4exp/kernels/fused_gr.cu:48-78`; `src/models/qwen4exp/kernels/hc_fp8_mix.cu:631-650,852-885,940-978`; `include/basalt/kernels/fp8_tma/common.cuh:117-132`.
+- **Observed:** A3B's standard HC FP8 rows are routed through `hc_fp8_mix_read`. The A3B wrapper invokes it with `T=1` for each token; this uses the stream path rather than the wider-window TMA path. The stream path nevertheless executes `mma_fp8_e4m3`, which is encoded as block-scaled MXFP8 (`kind::mxf8f6f4.block_scale`), not Ada's ordinary per-tensor FP8 MMA.
+- **Implication:** retain the published HC FP8 row format but add an Ada-compatible compute schedule. The implementation must preserve row/segment scales, rounding and accumulation order. A fallback that merely bypasses TMA still reaches the unsupported block-scaled instruction.
+
 ## 4. Initial format compatibility matrix
 
 | Format | Present in A3B pack | Existing source path | SM89 disposition | First-port requirement |
