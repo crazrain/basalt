@@ -512,3 +512,14 @@ Official architecture references:
 - **Implication:** isolate/guard both kernel definitions for SM89 compilation. Separately classify all exported callers; runtime non-selection alone is not a build solution. Keep the Blackwell implementations available in their existing architecture lane.
 - **Audit remainder:** this pass found these two unguarded production `__cluster_dims__` definitions in the inspected shared and Qwen4Exp TUs. A repository-wide exhaustive audit of all cluster/DSM/mbarrier symbols remains part of PH1-16; do not claim the complete source tree is closed from this sample alone.
 
+
+
+### F04-A3B-07 — Fused HC TMA device code is in the primary-inherited Qwen4Exp target
+
+- **Status:** CONFIRMED source-level build-boundary issue; actual SM89 assembler result remains unverified until an authorized build.
+- **Sources:** `src/models/qwen4exp/kernels/hc_fused.cu:218-260,1171-1194,1357-1364,1663-1710,1903-1911,2123-2153`; `src/models/qwen4exp/kernels/hc_fused_a3b.cu:1-7`; `src/models/qwen4exp/qwen4exp.cmake:4-67`.
+- **Observed:** `hc_fused.cu` defines CTA mbarrier initialization followed by `fence.mbarrier_init.release.cluster`, bulk-copy/TMA tensor-map helpers, and instantiated fused/wide global kernels. No SM90 compile guard was found around these helpers or the kernel instantiations in this source pass.
+- **A3B shape:** `hc_fused_a3b.cu` defines `HC_FUSED_VARIANT`, `HC_FUSED_N=2048` and `HC_FUSED_LR=256`, then textually includes `hc_fused.cu`. The same TMA implementation is therefore instantiated for the A3B width.
+- **Target ownership:** both source files are in `model_qwen4exp_kernels`, which inherits the primary architecture; only the distinct `model_qwen4exp_hc_fp8_mix` target is explicitly assigned `BASALT_CUDA_ARCH_A` in the model CMake module.
+- **Runtime predicate:** the host `dev_info().ok` check requires `major == 12`, but this is executed at runtime and does not remove unsupported device code from an SM89 compiler pass.
+- **Implication:** the fused HC path is optional for first A3B acceptance but its source-level TMA dependency can still block the primary-inherited CUDA object. Compile-time guard or target-split both width variants. Keep their host dispatch entrypoints stable and let the existing capability predicate reject SM89; do not substitute an unsupported stub that gets called by normal A3B HC.
