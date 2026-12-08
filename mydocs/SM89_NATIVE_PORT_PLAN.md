@@ -114,6 +114,14 @@ For the primary checkpoint, Phase 0 must map the exact current-Basalt loader/con
 
 This is a prioritization decision, not a claim that the current source already runs on SM89.
 
+### 5.2 Architecture identity evidence
+
+The checkpoint identity is grounded in the published model metadata: the Qwen3.8-Flash-Next configuration declares `model_type: qwen4_exp` and `architectures: [Qwen4ExpForConditionalGeneration]`. The Transformers architecture documentation distinguishes the text-only `Qwen4ExpForCausalLM` / `Qwen4ExpTextConfig` route from the multimodal `Qwen4ExpForConditionalGeneration` / `Qwen4ExpConfig` route. Use these as model-contract references; the current Basalt loader and its own adapter remain the implementation source of truth.
+
+- [Qwen3.8-Flash-Next published configuration](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/blob/main/config.json)
+- [Transformers Qwen4-Exp architecture documentation](https://huggingface.co/docs/transformers/main/en/model_doc/qwen4_exp)
+- [Qwen official model-family repository](https://github.com/QwenLM/Qwen4)
+
 ## 6. Delivery phases
 
 | Phase | Deliverable | Exit condition |
