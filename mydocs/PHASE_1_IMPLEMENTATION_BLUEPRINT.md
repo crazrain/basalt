@@ -189,7 +189,7 @@ The following mapping prevents the broad overview workstreams from reusing the d
 |---|---|---|
 | WP-01 — Build and compile boundary | PH1-01, PH1-16 | Primary SM89 build policy and isolation of unguarded Cluster/DSM/TMA definitions |
 | WP-02 — Runtime capability | PH1-02 | Primary-vs-peer device capability and public dispatch gates |
-| WP-03 — Core Ada kernel alternatives | PH1-03, PH1-04, PH1-05, PH1-06, PH1-07, PH1-13 | Dense-SK, HC FP8, GDN recurrence, NVFP4 and W8A8 Ada arithmetic paths |
+| WP-03 — Core Ada kernel alternatives | PH1-03, PH1-04, PH1-05, PH1-06, PH1-07, PH1-13, PH1-18 | Decode Dense-SK, prompt INT8, HC FP8, GDN recurrence, NVFP4 and W8A8 Ada paths |
 | WP-04 — A3B pack and loaders | PH1-09 | Standard NVFP4/dense INT8/HC FP8/PLE/head/embedding pack contract |
 | WP-05 — Prompt attention and sequence | PH1-08, PH1-14, PH1-15 | QSA/KV lifecycle, BF16 prompt GDN and QSA prompt-union parity |
 | WP-06 — Decode MoE and residency | PH1-07, PH1-17 | NVFP4 tier dispatch, expert profile, cache and memory budgets |
@@ -216,7 +216,7 @@ WP-02 Runtime capability / dispatch
           WP-09 Flash-Next and optional capabilities (PH1-12)
 ```
 
-The detailed ticket dependency table is authoritative where the overview groups tasks. Independent kernel work may proceed in bounded branches after WP-01/02, but integration remains dependency-gated.
+The detailed ticket dependency table is authoritative where the overview groups tasks. PH1-13 creates a shared Ada DP4A GEMV library consumed by both the W8A8 head and PH1-18 prompt dense INT8 work; do not build duplicate extraction targets. Independent kernel work may proceed in bounded branches after WP-01/02, but integration remains dependency-gated.
 
 ## 6. Phase 1 risk register
 
