@@ -57,7 +57,9 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - SM89 QSA top-k selection uses a non-cluster reference/register/wide path; the cluster launch predicate rejects major 8 before launch.
 - QSA TF32/BF16 block scoring accepts compute-capability major 8 when its shared-memory opt-in succeeds; the generic scoring fallback remains tested.
 - QSA prompt attention exercises the `q4_moe` A3B-head variant using FP16 `mma.sync` and `cp.async`; decode attention uses the corresponding ordinary path.
-- QSA indexer/block IDs (including tie-breaking/order), FP16/INT8 KV append/gather, attention outputs and session state pass parity at A3B geometry.
+- QSA indexer/block IDs (including tie-breaking/order), prompt-union attention, FP16/INT8 KV append/gather, decode attention outputs and session state pass parity at A3B geometry.
+- The SM89 top-k test proves qsa_block_topk_cluster() returns false and the normal dispatcher still matches the reference for register, wide and short-active-block cases.
+- The prompt-union test covers normal union, oversized-union split-D fallback, shared-memory-opt-in refusal and the per-query batch fallback; it compares against both qsa_prompt_attn_batch and an independent FP64 host reference.
 - Mode 1 pinned-host streaming separately validates resolve, page-miss selection, 16-byte uint4 copies, slot replacement and stream counters; it is not used to conceal a mode-0 failure.
 - Record the K/V-only memory floor at every context test: 20,480 B/token FP16 and 10,560 B/token INT8 across A3B's 10 QSA layers.
 - No sanitizer error in the tested mandatory paths.
@@ -127,13 +129,16 @@ This document defines validation design using the current source and existing te
 
 | Area | Existing test | Current coverage | Missing SM89 acceptance |
 |---|---|---|---|
-| Dense INT8 pack | `tests/models/qwen4exp/dense_i8_test.cpp` | Metadata, tensor geometry, code/scale offsets and placement partitioning | Dense-SK selection, alignment boundaries, output parity and no Dense-TC fallthrough |
-| HC FP8 | `tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp` | Synthetic E4M3 code/scale registration; T=1..8 per-token/window self-consistency | Independent reference output, real pack loader path, Ada instruction selection and numeric errors |
-| NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around `FP4_MIN_TOKENS`; full prompt path |
+| Dense INT8 pack | tests/models/qwen4exp/dense_i8_test.cpp | Metadata, tensor geometry, code/scale offsets and placement partitioning | Dense-SK selection, alignment boundaries, output parity and no Dense-TC fallthrough |
+| HC FP8 | tests/models/qwen4exp/kernels/hc_fp8_mix_parity.cpp | Synthetic E4M3 code/scale registration; T=1..8 per-token/window self-consistency | Independent reference output, real pack loader path, Ada instruction selection and numeric errors |
+| NVFP4 prefill | MMQ format tests/kernels | Quantized tile formats and MMQ operation | A3B native-expert gather/tail parity on SM89; selector around FP4_MIN_TOKENS; full prompt path |
 | NVFP4 decode | Format tables and CPU native expert kernels | Source-level format support and grouped-kernel instantiations | Exact SM89 code generation, A3B output parity and expert tier movement |
-| GDN prompt recurrence | `tests/models/qwen4exp/prefill/gdn_chunk_parity.cu` | Chunk algorithm and historical reference coverage; verify actual production-kernel linkage and coverage | SM89 production `gdn_prompt.cu` compile, CTA barrier ordering, full/partial chunk state parity and sanitizer results |
+| GDN prompt recurrence | tests/models/qwen4exp/prefill/gdn_chunk_parity.cu | Chunk algorithm and historical reference coverage; verify actual production-kernel linkage and coverage | SM89 production gdn_prompt.cu compile, CTA barrier ordering, full/partial chunk state parity and sanitizer results |
 | GDN decode recurrence | Existing recurrence/window tests | Individual algorithms and shape cases | SM89 dispatch through split APIs for all normal/segmented/fork branches; state parity |
-| QSA/KV | Existing attention, selector and KV tests | Individual kernels/codecs, formats and page mapping; source maps mode-0 resident and mode-1 pinned-host stream routes | Physical SM89 tests must assert no cluster launch, compare block IDs/order, validate FP16/INT8 append-resolve-gather-attend and session reset, then separately validate streaming copies/counters and memory floors |
+| QSA block selection | tests/models/qwen4exp/kernels/qsa_topk_parity.cpp, qsa_scores_parity.cpp | Dispatched selector vs reference/CPU oracle across short/long contexts, query widths, ties and equal scores; selftest covers up to 524,288-cell context | Explicit SM89 assertion that cluster launch is refused; prove one-CTA register/wide fallback preserves IDs. Do not require --cluster-512k on Ada |
+| QSA prompt attention | tests/models/qwen4exp/kernels/qsa_prompt_attn_parity.cpp | qsa_prompt_attn_batch vs decode-batch and FP64 host reference for synthetic FP16/INT8/Q4_0 pools | Dedicated qsa_prompt_attn_union and oversized-union split-D test at A3B geometry; actual prefill/qsa.cpp dispatch and real KV pools |
+| QSA decode attention | tests/models/qwen4exp/kernels/qsa_dec_attn_parity.cpp, qsa_dec_fused_parity.cpp | Synthetic Q4_0/NVFP4/INT8/FP16 pools, permuted pages, fused append/post and reference parity | Run exact kA3bShape dispatch on SM89 and validate graph/verify-window/state transitions |
+| QSA KV streaming | tests/models/qwen4exp/kernels/kv_stream_parity.cpp | Resident vs pinned-host pools, evictions, page-map invariants, segmented windows for FP16/INT8/Q4_0 | Physical SM89 PCIe copy ordering, slot reuse, page miss accounting and memory floors under the actual A3B configuration |
 | Whole model | Existing model/serve test entrypoints | CPU/model integration under configured build | Physical RTX4090 full-pack, one-slot text inference with fixed outputs |
 
 ### HC FP8 reference-test contract
@@ -145,6 +150,13 @@ This document defines validation design using the current source and existing te
 5. Window consistency: retain bitwise per-token T=1..8 consistency, but do not use it as a substitute for numerical reference parity.
 
 Run identical fixtures on Blackwell and Ada implementations. Report max absolute error, max relative error, RMS error and output checksum. At least one test must load code/scales through the real A3B `hc_fp8` metadata and section.
+
+### QSA prompt-union reference-test contract
+
+- Exercise qsa_prompt_attn_union at the A3B geometry (16 query heads, 2 KV heads, head dimension 256); test both FP16 and INT8 K/V pools and gated/ungated outputs.
+- Include an ordinary union tile below the configured union cap, an oversized union that selects split-D per query, and a forced shared-memory opt-in refusal that drives the caller's per-query fallback.
+- Compare against qsa_prompt_attn_batch and an FP64 host reference; assert selected block IDs and query-to-tile independence as well as output error.
+- Add an integration-level assertion that the actual prefill/qsa.cpp A3B dispatch can use the union path on SM89, then correctly takes the fallback when the union helper declines.
 
 ### GDN prompt reference-test contract
 
