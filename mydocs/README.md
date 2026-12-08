@@ -30,7 +30,7 @@ This directory contains the planning and source-analysis documents for adding na
 | [SM89 Native Port Plan](SM89_NATIVE_PORT_PLAN.md) | Goals, model scope, architecture boundaries and the current implementation handoff |
 | [Phase 0 Analysis Breakdown](PHASE_0_ANALYSIS_BREAKDOWN.md) | Atomic investigation tasks, evidence requirements and live status |
 | [Phase 1 Implementation Blueprint](PHASE_1_IMPLEMENTATION_BLUEPRINT.md) | Ordered implementation packages and acceptance gates; not an authorization |
-| [Phase 1 Kernel Task Breakdown](PHASE_1_KERNEL_TASK_BREAKDOWN.md) | Canonical PH1-01..PH1-17 file/symbol-level tickets, dependencies and acceptance criteria |
+| [Phase 1 Kernel Task Breakdown](PHASE_1_KERNEL_TASK_BREAKDOWN.md) | Canonical PH1-01..PH1-18 file/symbol-level tickets, dependencies and acceptance criteria |
 | [P0-01 Repository Baseline](phase0/P0-01_REPOSITORY_BASELINE.md) | Canonical source snapshot, source/test layout and project constraints |
 | [P0-01 Build/Test/Bench Inventory](phase0/P0-01_BUILD_TEST_BENCH_ENTRYPOINTS.md) | Build, CTest, CI, benchmark and probe entrypoints |
 | [P0-01 Tracked/Generated Inventory](phase0/P0-01_TRACKED_GENERATED_THIRD_PARTY_INVENTORY.md) | Git-tracked files, generated outputs, fixtures and third-party code |
