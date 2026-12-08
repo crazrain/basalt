@@ -198,3 +198,14 @@ Run identical fixtures on Blackwell and Ada implementations. Report max absolute
 
 The current `i8_gemm_epilogue_test` is linked to Blackwell A-variant `prefill_i8`, even though it covers the DP4A branch for T≤8. The SM89-specific validation matrix therefore requires a separate executable/test target linked to the extracted Ada DP4A GEMV target. Keep the existing full `i8_gemm_epilogue_test` on Blackwell so its TMA GEMM, stream-K and large-window coverage remains intact.
 
+
+
+### PH1-17 memory/profile acceptance checklist
+
+- Confirm the A3B profile file qwen4exp-40x256.prof is present in the packaged release and resolved automatically by --serve.
+- Capture the full cache-sizing inputs and result; do not present the 24 GB VRAM / 96 GB RAM hardware inventory as available capacity.
+- Validate A3B IQ4_NL PLE row size and 1,048,576-row Direct reader cache; report actual table row count and occupancy.
+- Measure PLE Direct and RAM modes separately; report full-table RAM commitment only for the RAM mode.
+- Report KV payload floor separately from QSA indexer state, RoPE, sessions, scratch and host mirror.
+- Include container-aware available/pinnable RAM and configured resident headroom in every result.
+
