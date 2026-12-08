@@ -76,6 +76,7 @@ No new SM89 configure/build/test/benchmark/inference command has been run in thi
 - PLE works in both direct-I/O and RAM modes, with exact A3B active row width and ordered host-to-device ping-pong uploads.
 - Q8_0 token embedding row gathers work from mapped host memory and the selected hot-row/fallback allocation mode is reported.
 - The standard `head_i8` ordinary serving callsite is `load/token_path.cpp:141-144` (`run_head` → `NativeHead::run`, fixed T=1). It uses the Ada DP4A GEMV object; the verifier's `WindowRecorder::head()` actual-T call is tested independently. Verifier `T=1..8` uses the Ada DP4A object; `T>8` is rejected/deferred or handled by an explicit chunked fallback. No SM89 path reaches the TMA GEMM.
+- Shared-expert decode uses the I8Row SwiGLU-down kernel for K=512 at T=1..3 and Q8_1/native-MMVQ fallback at T=4+; the verifier's 320-row chunk boundary and multi-row path are covered.
 - GPU/CPU expert tier transitions do not change expert identity or scale-tail values.
 
 ### Initial context and performance
